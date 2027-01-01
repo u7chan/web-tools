@@ -37,11 +37,11 @@ export function renderHud(
   model: LoadedModel,
   gridCell: number,
   selected: Mesh | null,
-  fps: number | null,
 ) {
   const total = sumStats(model.stats.values())
   const unit = model.about.centimetresPerUnit
-  facts(find("#hud"), [
+  find("#hud").hidden = false
+  facts(find("#hud-facts"), [
     ["頂点", formatCount(total.vertices)],
     ["ポリゴン", formatCount(total.polygons)],
     [
@@ -49,7 +49,6 @@ export function renderHud(
       total.triangles === total.polygons ? null : formatCount(total.triangles),
     ],
     ["1マス", formatLength(gridCell * unit)],
-    ["FPS", fps === null ? "–" : String(fps)],
     ["選択", selected && nameOf(model, selected)],
   ])
 }

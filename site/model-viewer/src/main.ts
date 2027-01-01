@@ -17,6 +17,9 @@ const settings: Settings = {
   projection: "perspective",
   wireframe: "off",
   shading: "original",
+  toonShade: true,
+  outlineScale: 1,
+  outlineColor: "#081d29",
   background: "auto",
   backgroundColor: "#8fb8de",
   exposure: 1,
@@ -59,20 +62,17 @@ function run(viewer: Viewer) {
   let model: LoadedModel | null = null
   let gridCell = 1
   let selected: Mesh | null = null
-  let fps: number | null = null
   let latestRequest = 0
 
   const updateHud = () => {
-    if (model) renderHud(model, gridCell, selected, fps)
+    if (model) renderHud(model, gridCell, selected)
   }
   viewer.onGridChange = (cell) => {
     gridCell = cell
     updateHud()
   }
   viewer.onFps = (value) => {
-    if (value === fps) return
-    fps = value
-    updateHud()
+    find("#fps").textContent = String(value)
   }
   viewer.onSelect = (mesh) => {
     selected = mesh
@@ -80,6 +80,7 @@ function run(viewer: Viewer) {
     if (model) markSelectedPart(model, mesh)
   }
 
+  setUpHudToggle()
   const motion = setUpMotion(viewer, setUpTimeline(viewer))
 
   async function open(file: File, companions: File[]) {
@@ -174,6 +175,16 @@ function run(viewer: Viewer) {
     const sample = new File([await response.blob()], "sample-robot.glb")
     if (latestRequest === 0) await open(sample, [])
   })()
+}
+
+function setUpHudToggle() {
+  const toggle = find("#hud-toggle")
+  // The figures would cover much of the model on a phone.
+  const isSmall = matchMedia("(max-width: 799px), (max-height: 500px)").matches
+  toggle.ariaExpanded = String(!isSmall)
+  toggle.addEventListener("click", () => {
+    toggle.ariaExpanded = String(toggle.ariaExpanded !== "true")
+  })
 }
 
 function setUpFileInputs(openFiles: (files: File[]) => void) {

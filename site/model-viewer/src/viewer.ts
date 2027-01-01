@@ -51,6 +51,10 @@ export type Settings = {
   projection: "perspective" | "orthographic"
   wireframe: "off" | "overlay" | "only"
   shading: "original" | "toon" | "clay" | "normal" | "uv"
+  toonShade: boolean
+  /** Relative to the default thickness. */
+  outlineScale: number
+  outlineColor: string
   background: "auto" | "white" | "gray" | "black" | "custom"
   backgroundColor: string
   exposure: number
@@ -351,6 +355,9 @@ export class Viewer {
     this.controls.autoRotate = settings.autoRotate
     this.controls.autoRotateSpeed = settings.rotateSpeed
     this.renderer.toneMappingExposure = settings.exposure
+    this.toon.setShaded(settings.toonShade)
+    this.toon.outlineScale = settings.outlineScale
+    this.toon.outlineColor.set(settings.outlineColor)
     this.applyPlacement()
     this.applyMaterials()
     this.applyVisibility()

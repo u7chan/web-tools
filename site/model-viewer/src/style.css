@@ -139,21 +139,82 @@ fieldset {
   top: 12px;
   left: 12px;
   display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  justify-items: start;
+  gap: 6px;
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-.hud:empty {
-  display: none;
+.card {
+  margin: 0;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
 }
 
-.hud div {
+.fps {
+  padding: 4px 12px;
+}
+
+.fps span {
+  margin-right: 8px;
+  color: var(--muted);
+}
+
+#hud-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  color: var(--muted);
+  pointer-events: auto;
+}
+
+#hud-toggle:hover {
+  color: var(--ink);
+}
+
+#hud-toggle svg {
+  width: 16px;
+  height: 16px;
+  transition: rotate 0.2s ease;
+}
+
+#hud-toggle[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+/* Folding only the height lets the content keep setting the card's width. */
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.2s ease,
+    visibility 0.2s;
+}
+
+[aria-expanded="false"] + .fold {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+.hud dl {
+  display: grid;
+  gap: 2px;
+  overflow: hidden;
+  min-height: 0;
+  margin: 0;
+  padding: 0 12px;
+}
+
+.hud dl::after {
+  height: 6px;
+  content: "";
+}
+
+.hud dl div {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -418,6 +479,14 @@ select {
 .field.range > span {
   min-width: 6em;
   margin: 0;
+}
+
+.panel:not(:has([name="shading"][value="toon"]:checked)) #toon-fields {
+  display: none;
+}
+
+#toon-fields .switch {
+  border-top: 0;
 }
 
 .switch {
