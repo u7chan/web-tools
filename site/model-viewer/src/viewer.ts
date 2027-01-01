@@ -65,6 +65,8 @@ export type Settings = {
   exposure: number
   /** "auto" keeps the light over the viewer's shoulder. */
   light: "auto" | "custom"
+  /** Towards the chosen light in scene space. Null until one is chosen. */
+  lightDirection: [number, number, number] | null
   rotateSpeed: number
   autoRotate: boolean
   axes: boolean
@@ -145,6 +147,10 @@ export class Viewer {
   onFps: ((fps: number) => void) | null = null
   /** Reports the direction towards the light as seen by the camera. */
   onLightChange: ((direction: Vector3) => void) | null = null
+  /** Reports the chosen light direction in scene space when it changes. */
+  onLightDirectionChange:
+    | ((direction: [number, number, number]) => void)
+    | null = null
   onGridChange: ((cell: number | null) => void) | null = null
 
   private readonly stage: HTMLElement
@@ -210,6 +216,10 @@ export class Viewer {
   constructor(stage: HTMLElement, settings: Settings) {
     this.stage = stage
     this.settings = settings
+    if (settings.lightDirection) {
+      const direction = new Vector3(...settings.lightDirection)
+      if (direction.lengthSq() > 1e-8) this.customLight = direction.normalize()
+    }
     const { renderer, scene } = this
     renderer.toneMapping = NeutralToneMapping
     renderer.autoClear = false
@@ -367,6 +377,15 @@ export class Viewer {
   update(changes: Partial<Settings>) {
     const pose = this.pose()
     Object.assign(this.settings, changes)
+    if (changes.lightDirection !== undefined) {
+      if (changes.lightDirection) {
+        const direction = new Vector3(...changes.lightDirection)
+        this.customLight =
+          direction.lengthSq() > 1e-8 ? direction.normalize() : null
+      } else {
+        this.customLight = null
+      }
+    }
     this.applySettings()
     if (changes.projection) this.applyPose(pose)
     if (changes.grounded !== undefined) this.fit()
@@ -378,6 +397,13 @@ export class Viewer {
       .clone()
       .applyQuaternion(this.camera.quaternion)
       .normalize()
+    const tuple: [number, number, number] = [
+      this.customLight.x,
+      this.customLight.y,
+      this.customLight.z,
+    ]
+    this.settings.lightDirection = tuple
+    this.onLightDirectionChange?.(tuple)
     this.invalidate()
   }
 
@@ -385,7 +411,12 @@ export class Viewer {
     const { quaternion } = this.camera
     const isCustom = this.settings.light === "custom"
     const auto = AUTO_LIGHT.clone().applyQuaternion(quaternion)
-    if (isCustom) this.customLight ??= auto
+    if (isCustom && !this.customLight) {
+      this.customLight = auto
+      const tuple: [number, number, number] = [auto.x, auto.y, auto.z]
+      this.settings.lightDirection = tuple
+      this.onLightDirectionChange?.(tuple)
+    }
     const light = (isCustom && this.customLight) || auto
     this.key.target.position.copy(this.controls.target)
     this.key.position.copy(this.controls.target).add(light)

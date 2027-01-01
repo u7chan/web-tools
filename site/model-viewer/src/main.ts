@@ -12,33 +12,10 @@ import {
   renderMaterials,
   renderParts,
 } from "./panels.ts"
+import { loadSettings, saveSettings } from "./settings-store.ts"
 import { type Settings, Viewer, type ViewName } from "./viewer.ts"
 
-const settings: Settings = {
-  projection: "perspective",
-  wireframe: "off",
-  shading: "original",
-  toonShade: true,
-  outlineScale: 1,
-  outlineColor: "#081d29",
-  background: "auto",
-  backgroundColor: "#8fb8de",
-  exposure: 1,
-  light: "auto",
-  rotateSpeed: 2,
-  autoRotate: false,
-  axes: true,
-  axesDepth: true,
-  grid: true,
-  floor: false,
-  floorShade: true,
-  floorScale: 1,
-  floorTint: "auto",
-  floorColor: "#c9a77c",
-  doubleSided: false,
-  skeleton: false,
-  grounded: false,
-}
+const settings: Settings = loadSettings()
 
 const notice = find("#notice")
 const loading = find("#loading")
@@ -171,7 +148,9 @@ function run(viewer: Viewer) {
   }
 
   setUpFileInputs(openFiles)
-  setUpSettings(viewer)
+  const persist = () => saveSettings(settings)
+  viewer.onLightDirectionChange = persist
+  setUpSettings(viewer, settings, persist)
   setUpLightPad(viewer)
   setUpCustomColor("background", "backgroundColor")
   setUpCustomColor("floorTint", "floorColor")
@@ -223,10 +202,21 @@ function setUpFileInputs(openFiles: (files: File[]) => void) {
   })
 }
 
-function setUpSettings(viewer: Viewer) {
+function setUpSettings(
+  viewer: Viewer,
+  current: Settings,
+  onChange: () => void,
+) {
   for (const input of document.querySelectorAll<HTMLInputElement>(
     'input[name]:not([name="mode"])',
   )) {
+    const name = input.name as keyof Settings
+    const initial = current[name]
+    if (input.type === "checkbox") input.checked = Boolean(initial)
+    else if (input.type === "radio") input.checked = input.value === initial
+    else if (initial !== null && initial !== undefined)
+      input.value = String(initial)
+
     const apply = () => {
       const value =
         input.type === "checkbox"
@@ -234,12 +224,9 @@ function setUpSettings(viewer: Viewer) {
           : input.type === "range"
             ? input.valueAsNumber
             : input.value
-      viewer.update({ [input.name]: value } as Partial<Settings>)
+      viewer.update({ [name]: value } as Partial<Settings>)
+      onChange()
     }
-    // Browsers restore form state on reload, which would disagree with the defaults.
-    if (input.type === "checkbox") input.checked = input.defaultChecked
-    else if (input.type === "radio") input.checked = input.defaultChecked
-    else input.value = input.defaultValue
     input.addEventListener("input", apply)
   }
 }
