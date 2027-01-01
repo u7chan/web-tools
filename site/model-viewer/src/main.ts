@@ -1,4 +1,4 @@
-import type { Mesh } from "three"
+import type { AnimationClip, Mesh } from "three"
 import sampleUrl from "../assets/sample-robot.glb?url"
 import { collectDroppedFiles } from "./collect-files.ts"
 import { create, find } from "./dom.ts"
@@ -13,6 +13,12 @@ import {
   renderParts,
 } from "./panels.ts"
 import { loadSettings, saveSettings } from "./settings-store.ts"
+import {
+  buildTimelineTicks,
+  clipFrameCount,
+  detectClipFps,
+  frameAt,
+} from "./timeline.ts"
 import { type Settings, Viewer, type ViewName } from "./viewer.ts"
 
 const settings: Settings = loadSettings()
@@ -65,7 +71,8 @@ function run(viewer: Viewer) {
   }
 
   setUpHudToggle()
-  const motion = setUpMotion(viewer, setUpTimeline(viewer))
+  const timeline = setUpTimeline(viewer)
+  const motion = setUpMotion(viewer, timeline)
 
   async function open(file: File, companions: File[]) {
     const request = ++latestRequest
@@ -128,6 +135,7 @@ function run(viewer: Viewer) {
         }),
       ),
     )
+    timeline.setClips(clips)
     viewer.setPlaybackRate(Number(find<HTMLSelectElement>("#speed").value))
     motion.reset(clips.length > 0, keepsMode)
   }
@@ -261,18 +269,24 @@ function setUpViews(viewer: Viewer) {
 }
 
 /** Normal mode shows the pose stored in the file; motion mode plays its clips. */
-function setUpMotion(viewer: Viewer, setPlaying: (next: boolean) => void) {
+function setUpMotion(
+  viewer: Viewer,
+  timeline: {
+    setPlaying: (next: boolean) => void
+    selectClip: (index: number) => void
+  },
+) {
   const normal = find<HTMLInputElement>('input[name="mode"][value="normal"]')
   const motion = find<HTMLInputElement>('input[name="mode"][value="motion"]')
 
   const apply = () => {
     find("#timeline").hidden = !motion.checked
     if (motion.checked) {
-      viewer.playClip(Number(find<HTMLSelectElement>("#clip").value))
+      timeline.selectClip(Number(find<HTMLSelectElement>("#clip").value))
       const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches
-      setPlaying(!isCalm)
+      timeline.setPlaying(!isCalm)
     } else {
-      setPlaying(false)
+      timeline.setPlaying(false)
       viewer.stopClip()
     }
   }
@@ -291,10 +305,18 @@ function setUpMotion(viewer: Viewer, setPlaying: (next: boolean) => void) {
 
 function setUpTimeline(viewer: Viewer) {
   const play = find("#play")
+  const scrubber = find("#scrubber")
   const seek = find<HTMLInputElement>("#seek")
-  const clip = find<HTMLSelectElement>("#clip")
+  const ticks = find("#ticks")
+  const readout = find("#readout")
+  const frameEl = find("#frame")
+  const timeEl = find("#time")
+  const clipSelect = find<HTMLSelectElement>("#clip")
   const speed = find<HTMLSelectElement>("#speed")
   let isPlaying = false
+  let clips: AnimationClip[] = []
+  let fps = 30
+  let totalFrames = 0
 
   const setPlaying = (next: boolean) => {
     isPlaying = next
@@ -309,21 +331,74 @@ function setUpTimeline(viewer: Viewer) {
     seek.style.setProperty("--progress", `${clamped * 100}%`)
   }
 
+  const renderTicks = () => {
+    const width = ticks.clientWidth
+    if (totalFrames <= 0 || width <= 0) {
+      ticks.replaceChildren()
+      return
+    }
+    ticks.replaceChildren(
+      ...buildTimelineTicks(totalFrames, width).map((tick) => {
+        const el = create(
+          "span",
+          { className: tick.major ? "tick major" : "tick" },
+          ...(tick.label ? [create("span", { textContent: tick.label })] : []),
+        )
+        el.style.setProperty("--at", `${tick.ratio * 100}%`)
+        if (tick.align !== "center") el.dataset.align = tick.align
+        return el
+      }),
+    )
+  }
+
+  const selectClip = (index: number) => {
+    const active = clips[index]
+    fps = detectClipFps(active)
+    totalFrames = active ? clipFrameCount(active.duration, fps) : 0
+    readout.title = `${fps} fps`
+    renderTicks()
+    viewer.playClip(index)
+  }
+
+  const setClips = (next: AnimationClip[]) => {
+    clips = next
+  }
+
+  new ResizeObserver(renderTicks).observe(scrubber)
+
   play.addEventListener("click", () => setPlaying(!isPlaying))
   seek.addEventListener("input", () => {
     setPlaying(false)
     setSeek(seek.valueAsNumber)
     viewer.seek(seek.valueAsNumber)
   })
-  clip.addEventListener("change", () => viewer.playClip(Number(clip.value)))
+  seek.addEventListener("keydown", (event) => {
+    if (totalFrames <= 0) return
+    const delta =
+      event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0
+    if (delta === 0) return
+    event.preventDefault()
+    setPlaying(false)
+    const step = event.shiftKey ? 10 : 1
+    const current = Math.round(seek.valueAsNumber * totalFrames)
+    const next = Math.min(totalFrames, Math.max(0, current + delta * step))
+    const ratio = next / totalFrames
+    setSeek(ratio)
+    viewer.seek(ratio)
+  })
+  clipSelect.addEventListener("change", () =>
+    selectClip(Number(clipSelect.value)),
+  )
   speed.addEventListener("change", () =>
     viewer.setPlaybackRate(Number(speed.value)),
   )
   viewer.onAnimationTick = (time, duration) => {
     setSeek(duration > 0 ? time / duration : 0)
-    find("#time").textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} 秒`
+    const currentFrame = frameAt(time, duration, totalFrames)
+    frameEl.textContent = `${currentFrame} / ${totalFrames} f`
+    timeEl.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} 秒`
   }
-  return setPlaying
+  return { setPlaying, setClips, selectClip }
 }
 
 function setUpScreenshot(viewer: Viewer, modelName: () => string) {
