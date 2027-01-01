@@ -1,0 +1,355 @@
+import sampleUrl from "../assets/sample-robot.glb?url"
+import { collectDroppedFiles } from "./collect-files.ts"
+import { create, find } from "./dom.ts"
+import { isCompanionFile, isModelFile, loadModel } from "./load-model.ts"
+import { type LoadedModel, ModelLoadError } from "./model.ts"
+import {
+  renderFacts,
+  renderHud,
+  renderMaterials,
+  renderParts,
+} from "./panels.ts"
+import { type Settings, Viewer, type ViewName } from "./viewer.ts"
+
+const settings: Settings = {
+  projection: "perspective",
+  wireframe: "off",
+  shading: "original",
+  background: "auto",
+  exposure: 1,
+  rotateSpeed: 2,
+  autoRotate: false,
+  axes: true,
+  grid: true,
+  doubleSided: false,
+  skeleton: false,
+  grounded: true,
+}
+
+const notice = find("#notice")
+const loading = find("#loading")
+
+function showNotice(message: string) {
+  find("#notice-text").textContent = message
+  notice.hidden = false
+}
+
+function startViewer(): Viewer | null {
+  try {
+    return new Viewer(find("#stage"), settings)
+  } catch (cause) {
+    console.error(cause)
+    showNotice(
+      "3D を表示できません。ブラウザの WebGL 2（ハードウェアアクセラレーション）が有効か確認してください。",
+    )
+    return null
+  }
+}
+
+const viewer = startViewer()
+if (viewer) run(viewer)
+setUpTabs()
+
+function run(viewer: Viewer) {
+  let current: { file: File; companions: File[] } | null = null
+  let model: LoadedModel | null = null
+  let gridCell = 1
+  let latestRequest = 0
+
+  viewer.onGridChange = (cell) => {
+    gridCell = cell
+    if (model) renderHud(model, cell)
+  }
+
+  const setPlaying = setUpTimeline(viewer)
+
+  async function open(file: File, companions: File[]) {
+    const request = ++latestRequest
+    notice.hidden = true
+    loading.hidden = false
+    // Parsing blocks the main thread, so let the loading message paint first.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    try {
+      const loaded = await loadModel(file, companions, viewer.renderer)
+      if (request !== latestRequest) {
+        loaded.dispose()
+        return
+      }
+      current = { file, companions }
+      // Read before the viewer moves the model or swaps its materials.
+      renderFacts(loaded)
+      renderMaterials(loaded, viewer)
+      renderParts(loaded, viewer)
+      model = loaded
+      viewer.setModel(loaded)
+      renderHud(loaded, gridCell)
+      showClips(loaded)
+      find("#file-name").textContent = file.name
+      find("#skeleton-row").hidden = loaded.boneCount === 0
+      reportMissingTextures(loaded)
+    } catch (cause) {
+      if (request !== latestRequest) return
+      console.error(cause)
+      showNotice(
+        cause instanceof ModelLoadError
+          ? cause.message
+          : "モデルを表示できませんでした。",
+      )
+    } finally {
+      if (request === latestRequest) loading.hidden = true
+    }
+  }
+
+  function reportMissingTextures(loaded: LoadedModel) {
+    const missing = new Set(
+      [...loaded.materials.values()]
+        .flat()
+        .filter(({ status }) => status === "missing")
+        .map(({ file }) => file),
+    )
+    if (missing.size === 0) return
+    showNotice(
+      `テクスチャが ${missing.size} 件見つかりません（${[...missing].slice(0, 3).join("、")}${missing.size > 3 ? " ほか" : ""}）。画像ファイルを追加で開くと反映されます。`,
+    )
+  }
+
+  function showClips({ clips }: LoadedModel) {
+    find("#timeline").hidden = clips.length === 0
+    find("#clip").replaceChildren(
+      ...clips.map((clip, index) =>
+        create("option", {
+          value: String(index),
+          textContent: clip.name || `アニメーション ${index + 1}`,
+        }),
+      ),
+    )
+    viewer.setPlaybackRate(Number(find<HTMLSelectElement>("#speed").value))
+    viewer.playClip(0)
+    const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches
+    setPlaying(clips.length > 0 && !isCalm)
+  }
+
+  function openFiles(files: File[]) {
+    if (files.length === 0) return
+    const [file] = files.filter(isModelFile)
+    const others = files.filter(isCompanionFile)
+    if (file) {
+      void open(file, others)
+    } else if (current && others.length > 0) {
+      void open(current.file, [...current.companions, ...others])
+    } else {
+      showNotice(
+        "このファイルは開けません。GLB / glTF / FBX を選んでください。",
+      )
+    }
+  }
+
+  setUpFileInputs(openFiles)
+  setUpSettings(viewer)
+  setUpViews(viewer)
+  setUpScreenshot(viewer, () => current?.file.name ?? "model")
+  setUpShortcuts()
+
+  void (async () => {
+    const response = await fetch(sampleUrl)
+    const sample = new File([await response.blob()], "sample-robot.glb")
+    if (latestRequest === 0) await open(sample, [])
+  })()
+}
+
+function setUpFileInputs(openFiles: (files: File[]) => void) {
+  const picker = find<HTMLInputElement>("#picker")
+  find("#open").addEventListener("click", () => picker.click())
+  picker.addEventListener("change", () => {
+    openFiles([...(picker.files ?? [])])
+    picker.value = ""
+  })
+
+  const drop = find("#drop")
+  const carriesFiles = (event: DragEvent) =>
+    event.dataTransfer?.types.includes("Files") ?? false
+  window.addEventListener("dragover", (event) => {
+    if (!carriesFiles(event)) return
+    event.preventDefault()
+    drop.hidden = false
+  })
+  window.addEventListener("dragleave", (event) => {
+    if (event.relatedTarget === null) drop.hidden = true
+  })
+  window.addEventListener("drop", async (event) => {
+    if (!event.dataTransfer || !carriesFiles(event)) return
+    event.preventDefault()
+    drop.hidden = true
+    openFiles(await collectDroppedFiles(event.dataTransfer))
+  })
+}
+
+function setUpSettings(viewer: Viewer) {
+  for (const input of document.querySelectorAll<HTMLInputElement>(
+    "input[name]",
+  )) {
+    const apply = () => {
+      const value =
+        input.type === "checkbox"
+          ? input.checked
+          : input.type === "range"
+            ? input.valueAsNumber
+            : input.value
+      viewer.update({ [input.name]: value } as Partial<Settings>)
+    }
+    // Browsers restore form state on reload, which would disagree with the defaults.
+    if (input.type === "checkbox") input.checked = input.defaultChecked
+    else if (input.type === "radio") input.checked = input.defaultChecked
+    else input.value = input.defaultValue
+    input.addEventListener("input", apply)
+  }
+}
+
+function setUpViews(viewer: Viewer) {
+  const buttons =
+    document.querySelectorAll<HTMLButtonElement>("button[data-view]")
+  for (const button of buttons) {
+    button.addEventListener("click", () =>
+      viewer.setView(button.dataset.view as ViewName),
+    )
+  }
+  viewer.onViewChange = (view) => {
+    for (const button of buttons) {
+      button.ariaPressed = String(button.dataset.view === view)
+    }
+  }
+  find("#fit").addEventListener("click", () => viewer.fit())
+}
+
+function setUpTimeline(viewer: Viewer) {
+  const play = find("#play")
+  const seek = find<HTMLInputElement>("#seek")
+  const clip = find<HTMLSelectElement>("#clip")
+  const speed = find<HTMLSelectElement>("#speed")
+  let isPlaying = false
+
+  const setPlaying = (next: boolean) => {
+    isPlaying = next
+    play.classList.toggle("playing", next)
+    play.ariaLabel = next ? "一時停止" : "再生"
+    viewer.setPlaying(next)
+  }
+
+  play.addEventListener("click", () => setPlaying(!isPlaying))
+  seek.addEventListener("input", () => {
+    setPlaying(false)
+    viewer.seek(seek.valueAsNumber)
+  })
+  clip.addEventListener("change", () => viewer.playClip(Number(clip.value)))
+  speed.addEventListener("change", () =>
+    viewer.setPlaybackRate(Number(speed.value)),
+  )
+  viewer.onAnimationTick = (time, duration) => {
+    seek.value = String(time / duration)
+    find("#time").textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} 秒`
+  }
+  return setPlaying
+}
+
+function setUpScreenshot(viewer: Viewer, modelName: () => string) {
+  find("#screenshot").addEventListener("click", async () => {
+    const blob = await viewer.screenshot()
+    if (!blob) {
+      showNotice("画像を保存できませんでした。")
+      return
+    }
+    const url = URL.createObjectURL(blob)
+    create("a", {
+      href: url,
+      download: `${modelName().replace(/\.[^.]+$/, "")}.png`,
+    }).click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  })
+
+  const fullscreen = find("#fullscreen")
+  // iPhone Safari has no element fullscreen.
+  fullscreen.hidden = !document.fullscreenEnabled
+  fullscreen.addEventListener("click", () =>
+    document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen(),
+  )
+}
+
+function setUpShortcuts() {
+  const toggle = (name: string) =>
+    find<HTMLInputElement>(`input[name="${name}"]`).click()
+  const cycle = (name: string) => {
+    const options = [
+      ...document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`),
+    ]
+    const selected = options.findIndex(({ checked }) => checked)
+    options[(selected + 1) % options.length]?.click()
+  }
+  const press = (selector: string) => () => find(selector).click()
+  const shortcuts: Record<string, () => void> = {
+    1: press('[data-view="oblique"]'),
+    2: press('[data-view="front"]'),
+    3: press('[data-view="side"]'),
+    4: press('[data-view="top"]'),
+    f: press("#fit"),
+    s: press("#screenshot"),
+    " ": press("#play"),
+    p: () => cycle("projection"),
+    w: () => cycle("wireframe"),
+    r: () => toggle("autoRotate"),
+    g: () => toggle("grid"),
+    x: () => toggle("axes"),
+  }
+  window.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
+    const isControl = (event.target as Element).closest(
+      "button, input, select, a",
+    )
+    if (isControl && (event.key === " " || isControl.matches("select"))) return
+    const action = shortcuts[event.key.toLowerCase()]
+    if (!action) return
+    event.preventDefault()
+    action()
+  })
+}
+
+function setUpTabs() {
+  const panel = find("#panel")
+  const tabs = [...panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+  const collapsible = matchMedia(
+    "(max-width: 799px) and (not ((orientation: landscape) and (max-height: 500px)))",
+  )
+
+  const select = (chosen: HTMLButtonElement | null) => {
+    for (const tab of tabs) {
+      const isSelected = tab === chosen
+      tab.ariaSelected = String(isSelected)
+      tab.tabIndex = isSelected || (!chosen && tab === tabs[0]) ? 0 : -1
+      find(`#${tab.getAttribute("aria-controls")}`).hidden = !isSelected
+    }
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => {
+      const isOpen = tab.ariaSelected === "true"
+      select(isOpen && collapsible.matches ? null : tab)
+    })
+    tab.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key]
+      if (!step) return
+      const next = tabs[(index + step + tabs.length) % tabs.length]
+      if (!next) return
+      select(next)
+      next.focus()
+    })
+  })
+
+  const reset = () => select(collapsible.matches ? null : (tabs[0] ?? null))
+  collapsible.addEventListener("change", reset)
+  reset()
+
+  find("#notice-close").addEventListener("click", () => {
+    notice.hidden = true
+  })
+}

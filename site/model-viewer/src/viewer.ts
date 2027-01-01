@@ -1,0 +1,650 @@
+import {
+  type AnimationAction,
+  AnimationMixer,
+  Box3,
+  Box3Helper,
+  CanvasTexture,
+  Color,
+  DirectionalLight,
+  DoubleSide,
+  Group,
+  HemisphereLight,
+  LineBasicMaterial,
+  type LineSegments,
+  type Material,
+  MathUtils,
+  type Mesh,
+  MeshNormalMaterial,
+  MeshStandardMaterial,
+  NeutralToneMapping,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PMREMGenerator,
+  RepeatWrapping,
+  Scene,
+  type Side,
+  SkeletonHelper,
+  Spherical,
+  SRGBColorSpace,
+  Timer,
+  Vector3,
+  WebGLRenderer,
+} from "three"
+import { OrbitControls } from "three/addons/controls/OrbitControls.js"
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
+import type { LoadedModel } from "./model.ts"
+import { Axes, FloorGrid } from "./scene-helpers.ts"
+import { createWireframe } from "./wireframe.ts"
+
+export type ViewName = "oblique" | "front" | "side" | "top"
+export type Settings = {
+  projection: "perspective" | "orthographic"
+  wireframe: "off" | "overlay" | "only"
+  shading: "original" | "clay" | "normal" | "uv"
+  background: "auto" | "white" | "gray" | "black"
+  exposure: number
+  rotateSpeed: number
+  autoRotate: boolean
+  axes: boolean
+  grid: boolean
+  doubleSided: boolean
+  skeleton: boolean
+  grounded: boolean
+}
+
+type Pose = { target: Vector3; theta: number; phi: number; distance: number }
+
+const VIEWS: Record<ViewName, { theta: number; phi: number }> = {
+  oblique: { theta: Math.PI / 5, phi: Math.PI / 2.6 },
+  front: { theta: 0, phi: Math.PI / 2 },
+  side: { theta: Math.PI / 2, phi: Math.PI / 2 },
+  top: { theta: 0, phi: 0.0001 },
+}
+const BACKGROUNDS = { white: "#ffffff", gray: "#7d8489", black: "#0b0d0e" }
+const HALF_FOV_TANGENT = Math.tan(MathUtils.degToRad(35 / 2))
+/** Stands in for a model that is not loaded yet or has no extent. */
+const EMPTY_BOUNDS = new Box3(
+  new Vector3(-0.5, 0, -0.5),
+  new Vector3(0.5, 1, 0.5),
+)
+const FRAME_MARGIN = 1.28
+const TRANSITION_SECONDS = 0.45
+const GIZMO_PIXELS = 84
+
+function uvChecker() {
+  const size = 512
+  const cells = 8
+  const canvas = document.createElement("canvas")
+  canvas.width = canvas.height = size
+  const context = canvas.getContext("2d")
+  if (context) {
+    const cell = size / cells
+    context.font = `600 ${cell * 0.36}px system-ui, sans-serif`
+    context.textAlign = "center"
+    context.textBaseline = "middle"
+    for (let x = 0; x < cells; x++) {
+      for (let y = 0; y < cells; y++) {
+        const isLight = (x + y) % 2 === 0
+        const hue = (x / cells) * 300
+        context.fillStyle = `hsl(${hue} 45% ${isLight ? 82 : 52}%)`
+        context.fillRect(x * cell, y * cell, cell, cell)
+        context.fillStyle = isLight ? "#333" : "#fff"
+        context.fillText(
+          `${"ABCDEFGH"[y]}${x + 1}`,
+          (x + 0.5) * cell,
+          (y + 0.5) * cell,
+        )
+      }
+    }
+  }
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  texture.wrapS = texture.wrapT = RepeatWrapping
+  return texture
+}
+
+export class Viewer {
+  readonly renderer = new WebGLRenderer({ antialias: true })
+  onAnimationTick: ((time: number, duration: number) => void) | null = null
+  onViewChange: ((view: ViewName | null) => void) | null = null
+  onGridChange: ((cell: number) => void) | null = null
+
+  private readonly stage: HTMLElement
+  private readonly settings: Settings
+  private readonly scene = new Scene()
+  private readonly perspective = new PerspectiveCamera(35)
+  private readonly orthographic = new OrthographicCamera()
+  private readonly controls: OrbitControls
+  private readonly timer = new Timer()
+
+  private readonly holder = new Group()
+  private readonly grid = new FloorGrid()
+  private readonly axes = new Axes()
+  private readonly key = new DirectionalLight(0xffffff, 1.6)
+  private readonly fill = new HemisphereLight(0xffffff, 0x8d949a, 0)
+  private readonly gizmoScene = new Scene()
+  private readonly gizmoCamera = new OrthographicCamera(
+    -1.35,
+    1.35,
+    1.35,
+    -1.35,
+    0,
+    10,
+  )
+
+  private readonly overrides = {
+    clay: new MeshStandardMaterial({ color: 0xb4bbc1, roughness: 0.75 }),
+    normal: new MeshNormalMaterial(),
+    uv: new MeshStandardMaterial({ map: uvChecker(), roughness: 0.9 }),
+  }
+  private readonly wireMaterial = new LineBasicMaterial({ transparent: true })
+
+  private model: LoadedModel | null = null
+  private readonly restBounds = new Box3()
+  private readonly bounds = new Box3()
+  private radius = 1
+  private reach = 10
+  private originals = new Map<Mesh, Material | Material[]>()
+  private originalSides = new Map<Material, Side>()
+  private wires = new Map<Mesh, LineSegments>()
+  private hidden = new Set<Mesh>()
+  private skeleton: SkeletonHelper | null = null
+  private highlight: { box: Box3Helper; until: number } | null = null
+
+  private mixer: AnimationMixer | null = null
+  private action: AnimationAction | null = null
+  private isPlaying = false
+
+  private transition: { from: Pose; to: Pose; progress: number } | null = null
+  private isFramed = true
+  private needsRender = true
+
+  constructor(stage: HTMLElement, settings: Settings) {
+    this.stage = stage
+    this.settings = settings
+    const { renderer, scene } = this
+    renderer.toneMapping = NeutralToneMapping
+    renderer.autoClear = false
+    renderer.domElement.setAttribute("role", "img")
+    renderer.domElement.setAttribute("aria-label", "3Dモデル")
+    stage.prepend(renderer.domElement)
+
+    const environment = new PMREMGenerator(renderer)
+    scene.environment = environment.fromScene(
+      new RoomEnvironment(),
+      0.04,
+    ).texture
+    environment.dispose()
+
+    scene.add(this.holder, this.grid, this.axes, this.key, this.key.target)
+    scene.add(this.fill)
+    this.gizmoScene.add(new Axes().layout({ X: 0.9, Y: 0.9, Z: 0.9 }, 0.04))
+    this.overrides.normal.toneMapped = false
+    this.wireMaterial.toneMapped = false
+
+    this.controls = new OrbitControls(this.perspective, renderer.domElement)
+    this.controls.enableDamping = true
+    this.controls.dampingFactor = 0.12
+    this.controls.zoomToCursor = true
+    this.controls.addEventListener("change", () => this.invalidate())
+    this.controls.addEventListener("start", () => {
+      this.transition = null
+      this.isFramed = false
+      this.onViewChange?.(null)
+    })
+    this.controls.addEventListener("end", () => this.invalidate())
+
+    new ResizeObserver(() => this.resize()).observe(stage)
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () =>
+      this.applyBackground(),
+    )
+    this.applySettings()
+    this.setView("oblique", false)
+    renderer.setAnimationLoop((now) => this.tick(now))
+  }
+
+  invalidate() {
+    this.needsRender = true
+  }
+
+  setModel(model: LoadedModel) {
+    this.clearModel()
+    this.model = model
+    this.holder.position.set(0, 0, 0)
+    this.holder.add(model.root)
+    this.holder.updateWorldMatrix(true, true)
+
+    for (const mesh of model.meshes) {
+      // Skinned parts leave their rest-pose bounds while animating.
+      mesh.frustumCulled = false
+      this.originals.set(mesh, mesh.material)
+    }
+    for (const material of model.materials.keys()) {
+      this.originalSides.set(material, material.side)
+    }
+    this.restBounds.setFromObject(model.root)
+    // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
+    this.fill.intensity = model.about.format.startsWith("FBX") ? 2.2 : 0
+
+    if (model.boneCount > 0) {
+      this.skeleton = new SkeletonHelper(model.root)
+      this.scene.add(this.skeleton)
+    }
+    this.mixer = new AnimationMixer(model.root)
+    this.applySettings()
+    this.setView("oblique", false)
+  }
+
+  private clearModel() {
+    this.mixer?.stopAllAction()
+    this.mixer = null
+    this.action = null
+    this.isPlaying = false
+    this.clearHighlight()
+    for (const wire of this.wires.values()) {
+      wire.removeFromParent()
+      wire.geometry.dispose()
+    }
+    this.skeleton?.removeFromParent()
+    this.skeleton?.dispose()
+    this.skeleton = null
+    if (this.model) {
+      for (const [mesh, material] of this.originals) mesh.material = material
+      this.holder.remove(this.model.root)
+      this.model.dispose()
+    }
+    this.model = null
+    this.originals.clear()
+    this.originalSides.clear()
+    this.wires.clear()
+    this.hidden.clear()
+  }
+
+  update(changes: Partial<Settings>) {
+    const pose = this.pose()
+    Object.assign(this.settings, changes)
+    this.applySettings()
+    if (changes.projection) this.applyPose(pose)
+    if (changes.grounded !== undefined) this.fit()
+    if (changes.autoRotate) this.onViewChange?.(null)
+  }
+
+  private applySettings() {
+    const { settings } = this
+    this.controls.object = this.camera
+    this.controls.autoRotate = settings.autoRotate
+    this.controls.autoRotateSpeed = settings.rotateSpeed
+    this.renderer.toneMappingExposure = settings.exposure
+    this.applyPlacement()
+    this.applyMaterials()
+    this.applyVisibility()
+    this.applyBackground()
+  }
+
+  private get camera() {
+    return this.settings.projection === "perspective"
+      ? this.perspective
+      : this.orthographic
+  }
+
+  private applyPlacement() {
+    this.holder.position.set(0, 0, 0)
+    if (this.settings.grounded && !this.restBounds.isEmpty()) {
+      const centre = this.restBounds.getCenter(new Vector3())
+      this.holder.position.set(-centre.x, -this.restBounds.min.y, -centre.z)
+    }
+    this.holder.updateWorldMatrix(false, true)
+    this.bounds.copy(this.restBounds).translate(this.holder.position)
+    if (this.bounds.isEmpty()) this.bounds.copy(EMPTY_BOUNDS)
+    const size = this.bounds.getSize(new Vector3())
+    if (size.length() === 0) {
+      this.bounds.expandByScalar(0.5)
+      this.bounds.getSize(size)
+    }
+    this.radius = size.length() / 2
+    const farthest = Math.max(
+      ...this.bounds.min.toArray().map(Math.abs),
+      ...this.bounds.max.toArray().map(Math.abs),
+    )
+    this.reach = Math.max(this.radius * 7, farthest * 1.5)
+    this.grid.fit(Math.max(size.x, size.y, size.z), this.reach)
+    // Keeps the grid from flickering through a flat underside resting on it.
+    this.grid.position.y = -this.radius * 0.001
+    const across = Math.max(size.x / 2, size.z / 2, this.radius * 0.45) * 1.45
+    this.axes.layout(
+      { X: across, Y: Math.max(across, size.y * 1.04), Z: across },
+      this.radius * 0.011,
+    )
+    this.onGridChange?.(this.grid.cell)
+
+    this.controls.minDistance = this.radius * 0.02
+    this.controls.maxDistance = this.radius * 30
+    this.controls.minZoom = 1 / (this.controls.maxDistance * HALF_FOV_TANGENT)
+    this.controls.maxZoom = 1 / (this.controls.minDistance * HALF_FOV_TANGENT)
+  }
+
+  private applyMaterials() {
+    const { shading, doubleSided } = this.settings
+    for (const [material, side] of this.originalSides) {
+      this.prepareSurface(material, doubleSided ? DoubleSide : side)
+    }
+    for (const material of Object.values(this.overrides)) {
+      this.prepareSurface(material, doubleSided ? DoubleSide : 0)
+    }
+    for (const [mesh, original] of this.originals) {
+      mesh.material =
+        shading === "original" ? original : this.overrides[shading]
+    }
+    this.invalidate()
+  }
+
+  private prepareSurface(material: Material, side: Side) {
+    material.polygonOffset = true
+    material.polygonOffsetFactor = 1
+    material.polygonOffsetUnits = 1
+    if (material.side === side) return
+    material.side = side
+    material.needsUpdate = true
+  }
+
+  private applyVisibility() {
+    const { wireframe, axes, grid, skeleton } = this.settings
+    if (wireframe !== "off") this.ensureWires()
+    // Layers hide one mesh without also hiding the meshes parented to it.
+    const show = (object: Mesh | LineSegments, visible: boolean) =>
+      visible ? object.layers.enable(0) : object.layers.disable(0)
+    for (const mesh of this.originals.keys()) {
+      const isShown = !this.hidden.has(mesh)
+      show(mesh, isShown && wireframe !== "only")
+      const wire = this.wires.get(mesh)
+      if (wire) show(wire, isShown && wireframe !== "off")
+    }
+    this.axes.visible = axes
+    this.grid.visible = grid
+    this.grid.showAxisLines(axes)
+    if (this.skeleton) this.skeleton.visible = skeleton
+    this.invalidate()
+  }
+
+  private ensureWires() {
+    if (!this.model || this.wires.size > 0) return
+    for (const mesh of this.model.meshes) {
+      const sizes = this.model.stats.get(mesh)?.polygonSizes ?? null
+      const wire = createWireframe(mesh, this.wireMaterial, sizes)
+      this.wires.set(mesh, wire)
+      mesh.add(wire)
+    }
+  }
+
+  applyBackground() {
+    const { background, wireframe } = this.settings
+    const color = new Color(
+      background === "auto"
+        ? getComputedStyle(this.stage).backgroundColor
+        : BACKGROUNDS[background],
+    )
+    this.renderer.setClearColor(color)
+    const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
+    const ink = new Color(luminance > 0.2 ? 0x1a242b : 0xdce4e8)
+    this.grid.setInk(ink)
+    this.wireMaterial.color.set(wireframe === "only" ? ink : 0x10181f)
+    this.wireMaterial.opacity = wireframe === "only" ? 0.8 : 0.5
+    this.invalidate()
+  }
+
+  setHidden(mesh: Mesh, isHidden: boolean) {
+    if (isHidden) this.hidden.add(mesh)
+    else this.hidden.delete(mesh)
+    this.applyVisibility()
+  }
+
+  focus(mesh: Mesh) {
+    const box = new Box3().setFromObject(mesh)
+    if (box.isEmpty()) return
+    this.clearHighlight()
+    const helper = new Box3Helper(box, 0xe9603a)
+    helper.material = new LineBasicMaterial({
+      color: 0xe9603a,
+      depthTest: false,
+      toneMapped: false,
+    })
+    helper.renderOrder = 11
+    this.scene.add(helper)
+    this.highlight = { box: helper, until: performance.now() + 1600 }
+    this.isFramed = false
+    // Looking from outside inwards keeps the rest of the model behind the part.
+    const outward = box
+      .getCenter(new Vector3())
+      .sub(this.bounds.getCenter(new Vector3()))
+    const isOffCentre = Math.hypot(outward.x, outward.z) > this.radius * 0.1
+    const theta = isOffCentre
+      ? Math.atan2(outward.x, outward.z)
+      : this.pose().theta
+    this.moveTo(this.framing(box, theta, VIEWS.oblique.phi, 2), true)
+    this.onViewChange?.(null)
+  }
+
+  private clearHighlight() {
+    if (!this.highlight) return
+    this.highlight.box.removeFromParent()
+    this.highlight.box.dispose()
+    this.highlight = null
+    this.invalidate()
+  }
+
+  setView(view: ViewName, animate = true) {
+    const { theta, phi } = VIEWS[view]
+    this.isFramed = true
+    this.moveTo(this.framing(this.bounds, theta, phi), animate)
+    this.onViewChange?.(this.settings.autoRotate ? null : view)
+  }
+
+  fit(animate = true) {
+    const { theta, phi } = this.transition?.to ?? this.pose()
+    this.isFramed = true
+    this.moveTo(this.framing(this.bounds, theta, phi), animate)
+  }
+
+  /** The closest pose from which every corner of `box` is inside the viewport. */
+  private framing(
+    box: Box3,
+    theta: number,
+    phi: number,
+    margin = FRAME_MARGIN,
+  ): Pose {
+    const target = box.getCenter(new Vector3())
+    const backward = new Vector3().setFromSphericalCoords(1, phi, theta)
+    const right = new Vector3(Math.cos(theta), 0, -Math.sin(theta))
+    const up = new Vector3().crossVectors(backward, right)
+    const aspect =
+      Math.max(1, this.stage.clientWidth) / Math.max(1, this.stage.clientHeight)
+    const isPerspective = this.settings.projection === "perspective"
+
+    let distance = 0
+    const corner = new Vector3()
+    for (let i = 0; i < 8; i++) {
+      corner
+        .set(
+          i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y,
+          i & 4 ? box.max.z : box.min.z,
+        )
+        .sub(target)
+      const extent = Math.max(
+        Math.abs(corner.dot(right)) / aspect,
+        Math.abs(corner.dot(up)),
+      )
+      const depth = isPerspective ? corner.dot(backward) : 0
+      distance = Math.max(
+        distance,
+        (extent * margin) / HALF_FOV_TANGENT + depth,
+      )
+    }
+    return {
+      target,
+      theta,
+      phi,
+      distance: Math.max(distance, this.radius * 0.03),
+    }
+  }
+
+  private pose(): Pose {
+    const { camera, controls } = this
+    const offset = camera.position.clone().sub(controls.target)
+    const { theta, phi, radius } = new Spherical().setFromVector3(offset)
+    const distance =
+      camera === this.orthographic
+        ? 1 / (this.orthographic.zoom * HALF_FOV_TANGENT)
+        : radius
+    return { target: controls.target.clone(), theta, phi, distance }
+  }
+
+  private applyPose({ target, theta, phi, distance }: Pose) {
+    const { perspective, orthographic } = this
+    const place = (length: number) =>
+      new Vector3().setFromSphericalCoords(length, phi, theta).add(target)
+    perspective.position.copy(place(distance))
+    orthographic.position.copy(place(this.reach * 2))
+    orthographic.zoom = 1 / (distance * HALF_FOV_TANGENT)
+    orthographic.updateProjectionMatrix()
+    this.controls.target.copy(target)
+    this.controls.update()
+    this.invalidate()
+  }
+
+  private moveTo(to: Pose, animate: boolean) {
+    const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches
+    if (!animate || isCalm) {
+      this.transition = null
+      this.applyPose(to)
+      return
+    }
+    const from = this.pose()
+    const turn = Math.PI * 2
+    const delta = MathUtils.euclideanModulo(to.theta - from.theta, turn)
+    from.theta = to.theta - (delta > Math.PI ? delta - turn : delta)
+    this.transition = { from, to, progress: 0 }
+  }
+
+  private advanceTransition(delta: number) {
+    if (!this.transition) return
+    const { from, to } = this.transition
+    this.transition.progress += delta / TRANSITION_SECONDS
+    const t = MathUtils.smootherstep(this.transition.progress, 0, 1)
+    this.applyPose({
+      target: from.target.clone().lerp(to.target, t),
+      theta: MathUtils.lerp(from.theta, to.theta, t),
+      phi: MathUtils.lerp(from.phi, to.phi, t),
+      distance: from.distance * (to.distance / from.distance) ** t,
+    })
+    if (this.transition && this.transition.progress >= 1) this.transition = null
+  }
+
+  playClip(index: number) {
+    const clip = this.model?.clips[index]
+    if (!clip || !this.mixer) return
+    this.mixer.stopAllAction()
+    this.action = this.mixer.clipAction(clip).play()
+    this.mixer.setTime(0)
+    this.reportAnimation()
+  }
+
+  setPlaying(isPlaying: boolean) {
+    this.isPlaying = isPlaying
+    this.invalidate()
+  }
+
+  setPlaybackRate(rate: number) {
+    if (this.mixer) this.mixer.timeScale = rate
+  }
+
+  seek(ratio: number) {
+    if (!this.action || !this.mixer) return
+    // Exactly at the end a looping action wraps to its first frame.
+    const duration = this.action.getClip().duration
+    this.action.time = Math.min(ratio * duration, duration - 1e-4)
+    this.mixer.update(0)
+    this.reportAnimation()
+  }
+
+  private reportAnimation() {
+    if (!this.action) return
+    this.onAnimationTick?.(this.action.time, this.action.getClip().duration)
+    this.invalidate()
+  }
+
+  private resize() {
+    const { clientWidth: width, clientHeight: height } = this.stage
+    if (width === 0 || height === 0) return
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    this.renderer.setSize(width, height)
+    const aspect = width / height
+    this.perspective.aspect = aspect
+    this.orthographic.left = -aspect
+    this.orthographic.right = aspect
+    this.perspective.updateProjectionMatrix()
+    this.orthographic.updateProjectionMatrix()
+    if (this.isFramed && this.model) this.fit(false)
+    this.render()
+  }
+
+  private tick(now: number) {
+    this.timer.update(now)
+    const delta = Math.min(this.timer.getDelta(), 0.1)
+    if (this.transition) this.advanceTransition(delta)
+    else this.controls.update(delta)
+    if (this.isPlaying && this.mixer) {
+      this.mixer.update(delta)
+      this.reportAnimation()
+    }
+    if (this.highlight && now > this.highlight.until) this.clearHighlight()
+    if (this.needsRender) this.render()
+  }
+
+  private render() {
+    this.needsRender = false
+    const { renderer, camera, perspective, orthographic } = this
+    const distance = perspective.position.distanceTo(this.controls.target)
+    perspective.near = Math.max(distance * 0.01, this.radius * 0.0005)
+    perspective.far = distance + this.reach * 2
+    orthographic.near = -this.reach * 2
+    orthographic.far = this.reach * 6
+    camera.updateProjectionMatrix()
+
+    camera.updateMatrixWorld()
+    this.key.target.position.copy(this.controls.target)
+    this.key.position
+      .set(-0.5, 0.8, 1)
+      .applyQuaternion(camera.quaternion)
+      .add(this.controls.target)
+
+    this.axes.facing(camera.getWorldDirection(new Vector3()))
+
+    renderer.clear()
+    renderer.render(this.scene, camera)
+    if (this.settings.axes) this.renderGizmo()
+  }
+
+  private renderGizmo() {
+    const { renderer, gizmoCamera } = this
+    const { clientWidth, clientHeight } = this.stage
+    gizmoCamera.quaternion.copy(this.camera.quaternion)
+    gizmoCamera.position.set(0, 0, 4).applyQuaternion(gizmoCamera.quaternion)
+    renderer.clearDepth()
+    renderer.setViewport(
+      clientWidth - GIZMO_PIXELS - 8,
+      clientHeight - GIZMO_PIXELS - 8,
+      GIZMO_PIXELS,
+      GIZMO_PIXELS,
+    )
+    renderer.render(this.gizmoScene, gizmoCamera)
+    renderer.setViewport(0, 0, clientWidth, clientHeight)
+  }
+
+  screenshot(): Promise<Blob | null> {
+    this.render()
+    return new Promise((resolve) =>
+      this.renderer.domElement.toBlob(resolve, "image/png"),
+    )
+  }
+}

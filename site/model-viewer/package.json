@@ -1,0 +1,15 @@
+{
+  "name": "@web-tools/model-viewer",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "sample": "bun scripts/make-sample.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.188.0"
+  }
+}
