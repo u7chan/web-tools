@@ -90,6 +90,7 @@ export type Settings = {
   skeleton: boolean
   skeletonXray: boolean
   skeletonLabels: SkeletonLabelMode
+  skeletonGhost: boolean
   grounded: boolean
 }
 
@@ -113,6 +114,8 @@ const EMPTY_BOUNDS = new Box3(
 const FRAME_MARGIN = 1.28
 const TRANSITION_SECONDS = 0.45
 const GIZMO_PIXELS = 84
+/** Model opacity while "モデルを半透明" is active with bones shown. */
+const GHOST_OPACITY = 0.32
 /** A press that moves farther than this is a drag, not a click. */
 const CLICK_PIXELS = 5
 const FPS_INTERVAL = 500
@@ -204,6 +207,15 @@ export class Viewer {
   private reach = 10
   private originals = new Map<Mesh, Material | Material[]>()
   private originalSides = new Map<Material, Side>()
+  private materialBase = new Map<
+    Material,
+    {
+      opacity: number
+      wasTransparent: boolean
+      transparent: boolean
+      depthWrite: boolean
+    }
+  >()
   private wires = new Map<Mesh, LineSegments>()
   private hidden = new Set<Mesh>()
   private readonly selectionMaterial = createHighlightMaterial()
@@ -378,6 +390,12 @@ export class Viewer {
     }
     for (const material of model.materials.keys()) {
       this.originalSides.set(material, material.side)
+      this.materialBase.set(material, {
+        opacity: material.opacity,
+        wasTransparent: material.transparent,
+        transparent: material.transparent,
+        depthWrite: material.depthWrite,
+      })
     }
     this.restBounds.setFromObject(model.root)
 
@@ -416,6 +434,7 @@ export class Viewer {
     this.toon.clear()
     this.originals.clear()
     this.originalSides.clear()
+    this.materialBase.clear()
     this.wires.clear()
     this.hidden.clear()
   }
@@ -533,10 +552,35 @@ export class Viewer {
     this.controls.maxZoom = 1 / (this.controls.minDistance * HALF_FOV_TANGENT)
   }
 
+  setMaterialOpacity(material: Material, opacity: number) {
+    const base = this.materialBase.get(material)
+    if (base) {
+      base.opacity = opacity
+      base.transparent = base.wasTransparent || opacity < 1
+    } else {
+      material.opacity = opacity
+      material.transparent = opacity < 1
+      material.needsUpdate = true
+    }
+    this.applyMaterials()
+  }
+
   private applyMaterials() {
-    const { shading, doubleSided } = this.settings
+    const { shading, doubleSided, skeleton, skeletonGhost } = this.settings
+    const isGhost = skeleton && skeletonGhost && this.skeleton !== null
     for (const [material, side] of this.originalSides) {
       this.prepareSurface(material, doubleSided ? DoubleSide : side)
+      const base = this.materialBase.get(material)
+      if (!base) continue
+      const opacity = isGhost ? base.opacity * GHOST_OPACITY : base.opacity
+      const transparent = isGhost || base.transparent
+      const depthWrite = isGhost ? false : base.depthWrite
+      material.opacity = opacity
+      material.depthWrite = depthWrite
+      if (material.transparent !== transparent) {
+        material.transparent = transparent
+        material.needsUpdate = true
+      }
     }
     const isToon = shading === "toon"
     // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
@@ -549,6 +593,12 @@ export class Viewer {
     this.toonFill.visible = isToon
     for (const material of Object.values(this.overrides)) {
       this.prepareSurface(material, doubleSided ? DoubleSide : 0)
+      material.opacity = isGhost ? GHOST_OPACITY : 1
+      material.depthWrite = !isGhost
+      if (material.transparent !== isGhost) {
+        material.transparent = isGhost
+        material.needsUpdate = true
+      }
     }
     for (const [mesh, original] of this.originals) {
       if (shading === "original") mesh.material = original

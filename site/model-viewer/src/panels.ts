@@ -155,16 +155,9 @@ export function renderMaterials(model: LoadedModel, viewer: Viewer) {
       step: "0.01",
       value: String(material.opacity),
       oninput: () => {
-        material.opacity = Number(opacity.value)
-        const isTransparent = wasTransparent || material.opacity < 1
-        if (material.transparent !== isTransparent) {
-          material.transparent = isTransparent
-          material.needsUpdate = true
-        }
-        viewer.invalidate()
+        viewer.setMaterialOpacity(material, Number(opacity.value))
       },
     })
-    const wasTransparent = material.transparent
     opacity.setAttribute("aria-label", `${name} の不透明度`)
 
     const kind = material.type.replace(/^Mesh|Material$/g, "")

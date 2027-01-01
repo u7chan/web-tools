@@ -115,6 +115,7 @@ export class ToonStyle {
   sync() {
     for (const { source, toon } of this.materials.values()) {
       toon.opacity = source.opacity
+      toon.depthWrite = source.depthWrite
       // An outline hull would show through glass and ignore cut-out shapes.
       toon.userData.outlineParameters = {
         visible: !source.transparent && source.alphaTest === 0,

@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: Settings = {
   skeleton: false,
   skeletonXray: true,
   skeletonLabels: "off",
+  skeletonGhost: false,
   grounded: false,
 }
 
@@ -120,6 +121,7 @@ export function parseSettings(
       SKELETON_LABELS,
       defaults.skeletonLabels,
     ),
+    skeletonGhost: bool(data.skeletonGhost, defaults.skeletonGhost),
     grounded: bool(data.grounded, defaults.grounded),
   }
 }

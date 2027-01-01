@@ -38,6 +38,10 @@ describe("settings-store", () => {
       floorTint: "custom" as const,
       floorColor: "#334455",
       grid: false,
+      skeleton: true,
+      skeletonXray: false,
+      skeletonLabels: "name" as const,
+      skeletonGhost: true,
       grounded: true,
     }
     saveSettings(custom, storage)
