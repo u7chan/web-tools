@@ -35,7 +35,7 @@ const nameOf = (model: LoadedModel, mesh: Mesh) =>
 
 export function renderHud(
   model: LoadedModel,
-  gridCell: number,
+  gridCell: number | null,
   selected: Mesh | null,
 ) {
   const total = sumStats(model.stats.values())
@@ -48,7 +48,7 @@ export function renderHud(
       "三角形",
       total.triangles === total.polygons ? null : formatCount(total.triangles),
     ],
-    ["1マス", formatLength(gridCell * unit)],
+    ["1マス", gridCell === null ? null : formatLength(gridCell * unit)],
     ["選択", selected && nameOf(model, selected)],
   ])
 }

@@ -145,7 +145,7 @@ export class Viewer {
   onFps: ((fps: number) => void) | null = null
   /** Reports the direction towards the light as seen by the camera. */
   onLightChange: ((direction: Vector3) => void) | null = null
-  onGridChange: ((cell: number) => void) | null = null
+  onGridChange: ((cell: number | null) => void) | null = null
 
   private readonly stage: HTMLElement
   private readonly settings: Settings
@@ -448,7 +448,7 @@ export class Viewer {
       { X: across, Y: Math.max(across, size.y * 1.04), Z: across },
       this.radius * 0.011,
     )
-    this.onGridChange?.(this.grid.cell)
+    this.onGridChange?.(this.settings.grid ? this.grid.cell : null)
 
     this.controls.minDistance = this.radius * 0.02
     this.controls.maxDistance = this.radius * 30

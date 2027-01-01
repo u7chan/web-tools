@@ -67,7 +67,7 @@ setUpTabs()
 function run(viewer: Viewer) {
   let current: { file: File; companions: File[] } | null = null
   let model: LoadedModel | null = null
-  let gridCell = 1
+  let gridCell: number | null = null
   let selected: Mesh | null = null
   let latestRequest = 0
 
