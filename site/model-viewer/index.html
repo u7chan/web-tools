@@ -6,19 +6,23 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>3Dモデルビューア | web-tools</title>
+    <title>Web Tools | 3Dモデルビューア</title>
     <meta
       name="description"
       content="GLB / glTF / FBX をブラウザで開くビューア。ファイルは端末の外に送信されません。"
     />
     <link rel="icon" href="../_shared/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1b2125" media="(prefers-color-scheme: dark)" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <div class="app">
       <header class="bar">
         <a class="home" href="../">
-          <span class="visually-hidden">web-tools の一覧へ戻る</span>
+          <span class="visually-hidden">Web Tools の一覧へ戻る</span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6" /></svg>
         </a>
         <div class="heading">
@@ -65,6 +69,11 @@
           </select>
         </div>
         <div class="tools">
+          <fieldset class="segmented" id="mode">
+            <legend class="visually-hidden">モード</legend>
+            <label><input type="radio" name="mode" value="normal" checked />通常</label>
+            <label><input type="radio" name="mode" value="motion" disabled />モーション</label>
+          </fieldset>
           <fieldset class="segmented">
             <legend class="visually-hidden">視点</legend>
             <button type="button" data-view="oblique" title="斜め (1)">斜め</button>
@@ -77,6 +86,12 @@
             <legend class="visually-hidden">投影モード</legend>
             <label><input type="radio" name="projection" value="perspective" checked />射影</label>
             <label><input type="radio" name="projection" value="orthographic" />平行</label>
+          </fieldset>
+          <fieldset class="segmented" title="ワイヤーフレームの切り替え (W)">
+            <legend class="visually-hidden">ワイヤーフレーム</legend>
+            <label><input type="radio" name="wireframe" value="off" checked />面</label>
+            <label><input type="radio" name="wireframe" value="overlay" />面＋線</label>
+            <label><input type="radio" name="wireframe" value="only" />ワイヤー</label>
           </fieldset>
           <label class="plain toggle" title="自動回転 (R)">
             <input type="checkbox" name="autoRotate" />自動回転
@@ -94,11 +109,13 @@
 
         <section role="tabpanel" id="panel-display" aria-labelledby="tab-display">
           <fieldset class="field">
-            <legend>ワイヤーフレーム</legend>
-            <div class="segmented wide">
-              <label><input type="radio" name="wireframe" value="off" checked />なし</label>
-              <label><input type="radio" name="wireframe" value="overlay" />重ねる</label>
-              <label><input type="radio" name="wireframe" value="only" />線のみ</label>
+            <legend>レンダリング</legend>
+            <div class="segmented wide" title="レンダリングの切り替え (T)">
+              <label><input type="radio" name="shading" value="original" checked />標準</label>
+              <label><input type="radio" name="shading" value="toon" />トゥーン</label>
+              <label><input type="radio" name="shading" value="clay" />クレイ</label>
+              <label><input type="radio" name="shading" value="normal" />法線</label>
+              <label><input type="radio" name="shading" value="uv" />UV</label>
             </div>
           </fieldset>
           <fieldset class="field">
@@ -108,7 +125,12 @@
               <label><input type="radio" name="background" value="white" />白</label>
               <label><input type="radio" name="background" value="gray" />灰</label>
               <label><input type="radio" name="background" value="black" />黒</label>
+              <label><input type="radio" name="background" value="custom" />指定色</label>
             </div>
+            <label class="swatch">
+              <span>指定色を選ぶ</span>
+              <input type="color" name="backgroundColor" value="#8fb8de" />
+            </label>
           </fieldset>
           <label class="field range">
             <span>明るさ</span>
@@ -119,6 +141,10 @@
             <input type="range" name="rotateSpeed" min="0.5" max="10" step="0.5" value="2" />
           </label>
           <label class="switch"><span>XYZ 軸</span><input type="checkbox" name="axes" checked /></label>
+          <label class="switch">
+            <span>軸の Z バッファ<small>オフにすると軸を常にモデルの手前に描きます</small></span>
+            <input type="checkbox" name="axesDepth" checked />
+          </label>
           <label class="switch"><span>床グリッド</span><input type="checkbox" name="grid" checked /></label>
           <label class="switch"><span>両面を表示</span><input type="checkbox" name="doubleSided" /></label>
           <label class="switch" id="skeleton-row"><span>ボーン</span><input type="checkbox" name="skeleton" /></label>
@@ -129,15 +155,6 @@
         </section>
 
         <section role="tabpanel" id="panel-materials" aria-labelledby="tab-materials">
-          <fieldset class="field">
-            <legend>表示方法</legend>
-            <div class="segmented wide">
-              <label><input type="radio" name="shading" value="original" checked />元の質感</label>
-              <label><input type="radio" name="shading" value="clay" />クレイ</label>
-              <label><input type="radio" name="shading" value="normal" />法線</label>
-              <label><input type="radio" name="shading" value="uv" />UV</label>
-            </div>
-          </fieldset>
           <ul class="materials" id="materials"></ul>
         </section>
 

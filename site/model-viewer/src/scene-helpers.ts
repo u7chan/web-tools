@@ -123,68 +123,74 @@ function labelSprite(text: string, color: number) {
   }
   const map = new CanvasTexture(canvas)
   map.colorSpace = SRGBColorSpace
-  const sprite = new Sprite(
-    new SpriteMaterial({ map, depthTest: false, depthWrite: false }),
-  )
+  const sprite = new Sprite(new SpriteMaterial({ map, depthWrite: false }))
   sprite.renderOrder = 12
   return sprite
 }
 
 type AxisName = keyof typeof AXIS_DIRECTIONS
 
-/** XYZ arrows that stay faintly visible through the model. */
+/** XYZ arrows, hidden behind the model or drawn over it. */
 export class Axes extends Group {
   private readonly arrows: {
     name: AxisName
-    shafts: Mesh[]
-    tips: Mesh[]
+    shaft: Mesh
+    tip: Mesh
+    material: MeshBasicMaterial
     label: Sprite
   }[] = []
 
   constructor() {
     super()
-    const shaft = new CylinderGeometry(0.5, 0.5, 1, 10).translate(0, 0.5, 0)
-    const tip = new ConeGeometry(2, 8, 18).translate(0, -4, 0)
+    const shaftShape = new CylinderGeometry(0.5, 0.5, 1, 10).translate(
+      0,
+      0.5,
+      0,
+    )
+    const tipShape = new ConeGeometry(2, 8, 18).translate(0, -4, 0)
 
     for (const name of ["X", "Y", "Z"] as const) {
       const color = AXIS_COLORS[name]
-      const solid = new MeshBasicMaterial({ color, toneMapped: false })
-      const ghost = solid.clone()
-      ghost.transparent = true
-      ghost.opacity = 0.28
-      ghost.depthTest = false
-      ghost.depthWrite = false
-
-      const shafts = [new Mesh(shaft, solid), new Mesh(shaft, ghost)]
-      const tips = [new Mesh(tip, solid), new Mesh(tip, ghost)]
-      for (const part of [shafts[1], tips[1]]) if (part) part.renderOrder = 10
+      const material = new MeshBasicMaterial({ color, toneMapped: false })
+      const shaft = new Mesh(shaftShape, material)
+      const tip = new Mesh(tipShape, material)
+      shaft.renderOrder = tip.renderOrder = 10
       const label = labelSprite(name, color)
       const arrow = new Group()
       arrow.quaternion.setFromUnitVectors(
         AXIS_DIRECTIONS.Y,
         AXIS_DIRECTIONS[name],
       )
-      arrow.add(...shafts, ...tips, label)
+      arrow.add(shaft, tip, label)
       this.add(arrow)
-      this.arrows.push({ name, shafts, tips, label })
+      this.arrows.push({ name, shaft, tip, material, label })
+    }
+  }
+
+  setDepthTest(isTested: boolean) {
+    for (const { material, label } of this.arrows) {
+      label.material.depthTest = isTested
+      material.depthTest = isTested
+      material.depthWrite = isTested
+      // Only the transparent pass runs after every surface of the model.
+      if (material.transparent === !isTested) continue
+      material.transparent = !isTested
+      material.needsUpdate = true
     }
   }
 
   layout(lengths: Record<AxisName, number>, thickness: number) {
-    for (const { name, shafts, tips, label } of this.arrows) {
+    for (const { name, shaft, tip, label } of this.arrows) {
       const length = lengths[name]
-      for (const part of shafts) {
-        part.scale.set(thickness, length - thickness * 7, thickness)
-      }
-      for (const part of tips) {
-        part.position.y = length
-        part.scale.setScalar(thickness)
-      }
+      shaft.scale.set(thickness, length - thickness * 7, thickness)
+      tip.position.y = length
+      tip.scale.setScalar(thickness)
       label.position.y = length + thickness * 7
       label.scale.setScalar(thickness * 13)
     }
     return this
   }
+
   /** Drops the label of an axis seen end-on, where it would cover the model. */
   facing(viewDirection: Vector3) {
     for (const { name, label } of this.arrows) {

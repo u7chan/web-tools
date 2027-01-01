@@ -1,4 +1,5 @@
 import {
+  AmbientLight,
   type AnimationAction,
   AnimationMixer,
   Box3,
@@ -16,6 +17,7 @@ import {
   type Mesh,
   MeshNormalMaterial,
   MeshStandardMaterial,
+  MOUSE,
   NeutralToneMapping,
   OrthographicCamera,
   PerspectiveCamera,
@@ -27,6 +29,7 @@ import {
   Spherical,
   SRGBColorSpace,
   Timer,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from "three"
@@ -34,18 +37,27 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import type { LoadedModel } from "./model.ts"
 import { Axes, FloorGrid } from "./scene-helpers.ts"
+import {
+  createHighlight,
+  createHighlightMaterial,
+  highlightSide,
+  pickMesh,
+} from "./selection.ts"
+import { ToonStyle } from "./toon.ts"
 import { createWireframe } from "./wireframe.ts"
 
 export type ViewName = "oblique" | "front" | "side" | "top"
 export type Settings = {
   projection: "perspective" | "orthographic"
   wireframe: "off" | "overlay" | "only"
-  shading: "original" | "clay" | "normal" | "uv"
-  background: "auto" | "white" | "gray" | "black"
+  shading: "original" | "toon" | "clay" | "normal" | "uv"
+  background: "auto" | "white" | "gray" | "black" | "custom"
+  backgroundColor: string
   exposure: number
   rotateSpeed: number
   autoRotate: boolean
   axes: boolean
+  axesDepth: boolean
   grid: boolean
   doubleSided: boolean
   skeleton: boolean
@@ -70,6 +82,9 @@ const EMPTY_BOUNDS = new Box3(
 const FRAME_MARGIN = 1.28
 const TRANSITION_SECONDS = 0.45
 const GIZMO_PIXELS = 84
+/** A press that moves farther than this is a drag, not a click. */
+const CLICK_PIXELS = 5
+const FPS_INTERVAL = 500
 
 function uvChecker() {
   const size = 512
@@ -107,6 +122,8 @@ export class Viewer {
   readonly renderer = new WebGLRenderer({ antialias: true })
   onAnimationTick: ((time: number, duration: number) => void) | null = null
   onViewChange: ((view: ViewName | null) => void) | null = null
+  onSelect: ((mesh: Mesh | null) => void) | null = null
+  onFps: ((fps: number) => void) | null = null
   onGridChange: ((cell: number) => void) | null = null
 
   private readonly stage: HTMLElement
@@ -122,6 +139,9 @@ export class Viewer {
   private readonly axes = new Axes()
   private readonly key = new DirectionalLight(0xffffff, 1.6)
   private readonly fill = new HemisphereLight(0xffffff, 0x8d949a, 0)
+  /** Flat, unlike `fill`, so that it adds no gradient to the toon steps. */
+  private readonly toonFill = new AmbientLight(0xffffff, 1.5)
+  private readonly toon = new ToonStyle(this.renderer)
   private readonly gizmoScene = new Scene()
   private readonly gizmoCamera = new OrthographicCamera(
     -1.35,
@@ -148,6 +168,8 @@ export class Viewer {
   private originalSides = new Map<Material, Side>()
   private wires = new Map<Mesh, LineSegments>()
   private hidden = new Set<Mesh>()
+  private readonly selectionMaterial = createHighlightMaterial()
+  private selection: { mesh: Mesh; highlight: Mesh } | null = null
   private skeleton: SkeletonHelper | null = null
   private highlight: { box: Box3Helper; until: number } | null = null
 
@@ -158,6 +180,7 @@ export class Viewer {
   private transition: { from: Pose; to: Pose; progress: number } | null = null
   private isFramed = true
   private needsRender = true
+  private fpsWindow = { start: 0, frames: 0 }
 
   constructor(stage: HTMLElement, settings: Settings) {
     this.stage = stage
@@ -177,7 +200,7 @@ export class Viewer {
     environment.dispose()
 
     scene.add(this.holder, this.grid, this.axes, this.key, this.key.target)
-    scene.add(this.fill)
+    scene.add(this.fill, this.toonFill)
     this.gizmoScene.add(new Axes().layout({ X: 0.9, Y: 0.9, Z: 0.9 }, 0.04))
     this.overrides.normal.toneMapped = false
     this.wireMaterial.toneMapped = false
@@ -186,6 +209,17 @@ export class Viewer {
     this.controls.enableDamping = true
     this.controls.dampingFactor = 0.12
     this.controls.zoomToCursor = true
+    // The left button selects; touch keeps one finger to rotate and two to pan.
+    this.controls.mouseButtons = {
+      LEFT: null,
+      MIDDLE: MOUSE.PAN,
+      RIGHT: MOUSE.ROTATE,
+    }
+    this.setUpSelection(renderer.domElement)
+    renderer.domElement.addEventListener("mousedown", (event) => {
+      // Keeps Windows browsers from starting autoscroll.
+      if (event.button === 1) event.preventDefault()
+    })
     this.controls.addEventListener("change", () => this.invalidate())
     this.controls.addEventListener("start", () => {
       this.transition = null
@@ -201,6 +235,48 @@ export class Viewer {
     this.applySettings()
     this.setView("oblique", false)
     renderer.setAnimationLoop((now) => this.tick(now))
+  }
+
+  private setUpSelection(canvas: HTMLCanvasElement) {
+    let pressed = { x: 0, y: 0 }
+    canvas.addEventListener("pointerdown", ({ clientX, clientY }) => {
+      pressed = { x: clientX, y: clientY }
+    })
+    canvas.addEventListener("click", ({ clientX, clientY }) => {
+      const moved = Math.hypot(clientX - pressed.x, clientY - pressed.y)
+      if (moved > CLICK_PIXELS) return
+      const { left, top, width, height } = canvas.getBoundingClientRect()
+      const point = new Vector2(
+        ((clientX - left) / width) * 2 - 1,
+        1 - ((clientY - top) / height) * 2,
+      )
+      const shown = [...this.originals.keys()].filter(
+        (mesh) => !this.hidden.has(mesh),
+      )
+      this.select(pickMesh(shown, point, this.camera))
+    })
+  }
+
+  select(mesh: Mesh | null) {
+    if (mesh === (this.selection?.mesh ?? null)) return
+    this.selection?.highlight.removeFromParent()
+    this.selection = null
+    if (mesh) {
+      const highlight = createHighlight(mesh, this.selectionMaterial)
+      mesh.add(highlight)
+      this.selection = { mesh, highlight }
+      this.syncHighlightSide()
+    }
+    this.applyVisibility()
+    this.onSelect?.(mesh)
+  }
+
+  private syncHighlightSide() {
+    if (!this.selection) return
+    const side = highlightSide(this.selection.mesh.material)
+    if (this.selectionMaterial.side === side) return
+    this.selectionMaterial.side = side
+    this.selectionMaterial.needsUpdate = true
   }
 
   invalidate() {
@@ -223,8 +299,6 @@ export class Viewer {
       this.originalSides.set(material, material.side)
     }
     this.restBounds.setFromObject(model.root)
-    // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
-    this.fill.intensity = model.about.format.startsWith("FBX") ? 2.2 : 0
 
     if (model.boneCount > 0) {
       this.skeleton = new SkeletonHelper(model.root)
@@ -240,6 +314,7 @@ export class Viewer {
     this.mixer = null
     this.action = null
     this.isPlaying = false
+    this.select(null)
     this.clearHighlight()
     for (const wire of this.wires.values()) {
       wire.removeFromParent()
@@ -254,6 +329,7 @@ export class Viewer {
       this.model.dispose()
     }
     this.model = null
+    this.toon.clear()
     this.originals.clear()
     this.originalSides.clear()
     this.wires.clear()
@@ -328,14 +404,32 @@ export class Viewer {
     for (const [material, side] of this.originalSides) {
       this.prepareSurface(material, doubleSided ? DoubleSide : side)
     }
+    const isToon = shading === "toon"
+    // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
+    const isFbx = this.model?.about.format.startsWith("FBX") ?? false
+    this.fill.intensity = isFbx && !isToon ? 2.2 : 0
+    this.toonFill.visible = isToon
     for (const material of Object.values(this.overrides)) {
       this.prepareSurface(material, doubleSided ? DoubleSide : 0)
     }
     for (const [mesh, original] of this.originals) {
-      mesh.material =
-        shading === "original" ? original : this.overrides[shading]
+      if (shading === "original") mesh.material = original
+      else if (shading === "toon")
+        mesh.material = this.toonMaterials(mesh, original)
+      else mesh.material = this.overrides[shading]
     }
+    this.syncHighlightSide()
     this.invalidate()
+  }
+
+  private toonMaterials(mesh: Mesh, original: Material | Material[]) {
+    const hasNormals = mesh.geometry.hasAttribute("normal")
+    const convert = (source: Material) => {
+      const toon = this.toon.materialFor(source, hasNormals)
+      this.prepareSurface(toon, source.side)
+      return toon
+    }
+    return Array.isArray(original) ? original.map(convert) : convert(original)
   }
 
   private prepareSurface(material: Material, side: Side) {
@@ -348,7 +442,7 @@ export class Viewer {
   }
 
   private applyVisibility() {
-    const { wireframe, axes, grid, skeleton } = this.settings
+    const { wireframe, axes, axesDepth, grid, skeleton } = this.settings
     if (wireframe !== "off") this.ensureWires()
     // Layers hide one mesh without also hiding the meshes parented to it.
     const show = (object: Mesh | LineSegments, visible: boolean) =>
@@ -359,7 +453,12 @@ export class Viewer {
       const wire = this.wires.get(mesh)
       if (wire) show(wire, isShown && wireframe !== "off")
     }
+    if (this.selection) {
+      const { mesh, highlight } = this.selection
+      show(highlight, !this.hidden.has(mesh))
+    }
     this.axes.visible = axes
+    this.axes.setDepthTest(axesDepth)
     this.grid.visible = grid
     this.grid.showAxisLines(axes)
     if (this.skeleton) this.skeleton.visible = skeleton
@@ -377,11 +476,13 @@ export class Viewer {
   }
 
   applyBackground() {
-    const { background, wireframe } = this.settings
+    const { background, backgroundColor, wireframe } = this.settings
     const color = new Color(
       background === "auto"
         ? getComputedStyle(this.stage).backgroundColor
-        : BACKGROUNDS[background],
+        : background === "custom"
+          ? backgroundColor
+          : BACKGROUNDS[background],
     )
     this.renderer.setClearColor(color)
     const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
@@ -399,6 +500,7 @@ export class Viewer {
   }
 
   focus(mesh: Mesh) {
+    this.select(mesh)
     const box = new Box3().setFromObject(mesh)
     if (box.isEmpty()) return
     this.clearHighlight()
@@ -549,6 +651,13 @@ export class Viewer {
     this.reportAnimation()
   }
 
+  /** Puts the model back into the pose stored in the file. */
+  stopClip() {
+    this.mixer?.stopAllAction()
+    this.action = null
+    this.invalidate()
+  }
+
   setPlaying(isPlaying: boolean) {
     this.isPlaying = isPlaying
     this.invalidate()
@@ -588,7 +697,21 @@ export class Viewer {
     this.render()
   }
 
+  /** Counts display frames, including those that had nothing new to draw. */
+  private countFrame(now: number) {
+    const { fpsWindow } = this
+    const elapsed = now - fpsWindow.start
+    fpsWindow.frames++
+    if (elapsed < FPS_INTERVAL) return
+    // A longer gap means that the page was in the background.
+    if (elapsed < FPS_INTERVAL * 4) {
+      this.onFps?.(Math.round((fpsWindow.frames * 1000) / elapsed))
+    }
+    this.fpsWindow = { start: now, frames: 0 }
+  }
+
   private tick(now: number) {
+    this.countFrame(now)
     this.timer.update(now)
     const delta = Math.min(this.timer.getDelta(), 0.1)
     if (this.transition) this.advanceTransition(delta)
@@ -621,6 +744,14 @@ export class Viewer {
     this.axes.facing(camera.getWorldDirection(new Vector3()))
 
     renderer.clear()
+    if (this.settings.shading === "toon") {
+      this.toon.sync()
+      // Hull faces would fill the gaps between wireframe lines.
+      if (this.settings.wireframe === "off") {
+        this.scene.updateMatrixWorld()
+        this.toon.renderOutline(this.holder, camera)
+      }
+    }
     renderer.render(this.scene, camera)
     if (this.settings.axes) this.renderGizmo()
   }
@@ -642,7 +773,11 @@ export class Viewer {
   }
 
   screenshot(): Promise<Blob | null> {
+    const highlight = this.selection?.highlight
+    if (highlight) highlight.visible = false
     this.render()
+    if (highlight) highlight.visible = true
+    this.invalidate()
     return new Promise((resolve) =>
       this.renderer.domElement.toBlob(resolve, "image/png"),
     )

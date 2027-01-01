@@ -1,6 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-  <title>web-tools</title>
-  <path d="M16 17V4" stroke="#3fa35b" />
-  <path d="M16 17 27 24" stroke="#e5484d" />
-  <path d="M16 17 5 24" stroke="#3b7ddd" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Web Tools</title>
+  <rect width="32" height="32" rx="7" fill="#bf3f1a" />
+  <g fill="#fff">
+    <rect x="7" y="7" width="8" height="8" rx="2" />
+    <rect x="7" y="17" width="8" height="8" rx="2" />
+    <rect x="17" y="17" width="8" height="8" rx="2" />
+    <circle cx="21" cy="11" r="4" fill="#ffc9b5" />
+  </g>
 </svg>
