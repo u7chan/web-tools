@@ -26,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   floorColor: "#c9a77c",
   doubleSided: false,
   skeleton: false,
+  skeletonXray: true,
   grounded: false,
 }
 
@@ -111,6 +112,7 @@ export function parseSettings(
     floorColor: hexColor(data.floorColor, defaults.floorColor),
     doubleSided: bool(data.doubleSided, defaults.doubleSided),
     skeleton: bool(data.skeleton, defaults.skeleton),
+    skeletonXray: bool(data.skeletonXray, defaults.skeletonXray),
     grounded: bool(data.grounded, defaults.grounded),
   }
 }

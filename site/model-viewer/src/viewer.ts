@@ -25,7 +25,6 @@ import {
   RepeatWrapping,
   Scene,
   type Side,
-  SkeletonHelper,
   Spherical,
   SRGBColorSpace,
   Timer,
@@ -35,6 +34,7 @@ import {
 } from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
+import { BoneOverlay } from "./bone-helper.ts"
 import type { LoadedModel } from "./model.ts"
 import {
   Axes,
@@ -80,6 +80,7 @@ export type Settings = {
   floorColor: string
   doubleSided: boolean
   skeleton: boolean
+  skeletonXray: boolean
   grounded: boolean
 }
 
@@ -198,7 +199,7 @@ export class Viewer {
   private hidden = new Set<Mesh>()
   private readonly selectionMaterial = createHighlightMaterial()
   private selection: { mesh: Mesh; highlight: Mesh } | null = null
-  private skeleton: SkeletonHelper | null = null
+  private skeleton: BoneOverlay | null = null
   private highlight: { box: Box3Helper; until: number } | null = null
 
   private mixer: AnimationMixer | null = null
@@ -339,7 +340,7 @@ export class Viewer {
     this.restBounds.setFromObject(model.root)
 
     if (model.boneCount > 0) {
-      this.skeleton = new SkeletonHelper(model.root)
+      this.skeleton = new BoneOverlay(model.root)
       this.scene.add(this.skeleton)
     }
     this.mixer = new AnimationMixer(model.root)
@@ -534,8 +535,16 @@ export class Viewer {
   }
 
   private applyVisibility() {
-    const { wireframe, axes, axesDepth, grid, floor, floorShade, skeleton } =
-      this.settings
+    const {
+      wireframe,
+      axes,
+      axesDepth,
+      grid,
+      floor,
+      floorShade,
+      skeleton,
+      skeletonXray,
+    } = this.settings
     if (wireframe !== "off") this.ensureWires()
     // Layers hide one mesh without also hiding the meshes parented to it.
     const show = (object: Mesh | LineSegments, visible: boolean) =>
@@ -556,7 +565,10 @@ export class Viewer {
     this.floor.visible = floor
     this.floor.setShaded(floorShade)
     this.grid.showAxisLines(axes)
-    if (this.skeleton) this.skeleton.visible = skeleton
+    if (this.skeleton) {
+      this.skeleton.visible = skeleton
+      this.skeleton.setXray(skeletonXray)
+    }
     this.invalidate()
   }
 
@@ -584,6 +596,7 @@ export class Viewer {
     const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
     const ink = new Color(luminance > 0.2 ? 0x1a242b : 0xdce4e8)
     this.grid.setInk(ink)
+    this.skeleton?.setPalette(luminance > 0.2)
     this.floor.setColor(
       floorTint === "custom"
         ? new Color(floorColor)
@@ -839,6 +852,10 @@ export class Viewer {
     this.aimLight()
 
     this.axes.facing(camera.getWorldDirection(new Vector3()))
+    if (this.skeleton?.visible) {
+      this.holder.updateMatrixWorld(true)
+      this.skeleton.update()
+    }
 
     renderer.clear()
     if (this.settings.shading === "toon") {

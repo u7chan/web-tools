@@ -666,11 +666,14 @@ select {
   display: none;
 }
 
-.panel:not(:has([name="floor"]:checked)) #floor-fields {
+.panel:not(:has([name="floor"]:checked)) #floor-fields,
+.panel:not(:has([name="skeleton"]:checked)) #skeleton-fields,
+.panel:has(#skeleton-row[hidden]) #skeleton-fields {
   display: none;
 }
 
-#floor-fields {
+#floor-fields,
+#skeleton-fields {
   padding-left: 12px;
   border-left: 2px solid var(--line);
 }
@@ -680,7 +683,8 @@ select {
 }
 
 #toon-fields .switch,
-#floor-fields .switch {
+#floor-fields .switch,
+#skeleton-fields .switch {
   border-top: 0;
 }
 
