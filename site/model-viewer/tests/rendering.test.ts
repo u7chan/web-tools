@@ -13,7 +13,7 @@ import {
 } from "three"
 import { castVisibleShadow } from "../src/scene-helpers.ts"
 import { highlightSide } from "../src/selection.ts"
-import { withOutlinedMeshesOnly } from "../src/toon.ts"
+import { ToonStyle, withOutlinedMeshesOnly } from "../src/toon.ts"
 
 test("only meshes with normals are drawn in the outline pass", () => {
   const solid = new Mesh(new BoxGeometry())
@@ -79,4 +79,28 @@ test("only surfaces faded out completely cast no shadow", () => {
   expect(casts(single, null)).toBe(false)
   faded.opacity = 1
   expect(casts(single, null)).toBe(true)
+})
+
+test("toon materials follow source alphaTest and opacity updates", () => {
+  const toonStyle = new ToonStyle({} as never)
+  const source = new MeshBasicMaterial({ opacity: 1, alphaTest: 0.5 })
+  const toon = toonStyle.materialFor(source, true)
+  expect(toon.alphaTest).toBe(0.5)
+
+  source.opacity = 0.32
+  source.alphaTest = 0.16
+  source.transparent = true
+  toonStyle.sync()
+  expect(toon.opacity).toBeCloseTo(0.32)
+  expect(toon.alphaTest).toBeCloseTo(0.16)
+  expect(toon.transparent).toBe(true)
+
+  source.opacity = 1
+  source.alphaTest = 0.5
+  source.transparent = false
+  toonStyle.sync()
+  expect(toon.opacity).toBe(1)
+  expect(toon.alphaTest).toBe(0.5)
+  expect(toon.transparent).toBe(false)
+  toonStyle.clear()
 })

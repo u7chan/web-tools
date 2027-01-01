@@ -211,6 +211,7 @@ export class Viewer {
     Material,
     {
       opacity: number
+      alphaTest: number
       wasTransparent: boolean
       transparent: boolean
       depthWrite: boolean
@@ -392,6 +393,7 @@ export class Viewer {
       this.originalSides.set(material, material.side)
       this.materialBase.set(material, {
         opacity: material.opacity,
+        alphaTest: material.alphaTest,
         wasTransparent: material.transparent,
         transparent: material.transparent,
         depthWrite: material.depthWrite,
@@ -573,12 +575,18 @@ export class Viewer {
       const base = this.materialBase.get(material)
       if (!base) continue
       const opacity = isGhost ? base.opacity * GHOST_OPACITY : base.opacity
+      const alphaTest = isGhost
+        ? base.alphaTest * GHOST_OPACITY
+        : base.alphaTest
       const transparent = isGhost || base.transparent
       const depthWrite = isGhost ? false : base.depthWrite
+      const alphaTestChanged = material.alphaTest > 0 !== alphaTest > 0
+      const transparentChanged = material.transparent !== transparent
       material.opacity = opacity
+      material.alphaTest = alphaTest
       material.depthWrite = depthWrite
-      if (material.transparent !== transparent) {
-        material.transparent = transparent
+      material.transparent = transparent
+      if (alphaTestChanged || transparentChanged) {
         material.needsUpdate = true
       }
     }
