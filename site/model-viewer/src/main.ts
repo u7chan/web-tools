@@ -37,7 +37,7 @@ const settings: Settings = {
   floorColor: "#c9a77c",
   doubleSided: false,
   skeleton: false,
-  grounded: true,
+  grounded: false,
 }
 
 const notice = find("#notice")
