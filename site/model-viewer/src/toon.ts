@@ -114,16 +114,19 @@ export class ToonStyle {
   /** Follows opacity edits, which are made on the original materials. */
   sync() {
     for (const { source, toon } of this.materials.values()) {
+      const alphaTestChanged = toon.alphaTest > 0 !== source.alphaTest > 0
+      const transparentChanged = toon.transparent !== source.transparent
       toon.opacity = source.opacity
+      toon.alphaTest = source.alphaTest
+      toon.depthWrite = source.depthWrite
+      toon.transparent = source.transparent
       // An outline hull would show through glass and ignore cut-out shapes.
       toon.userData.outlineParameters = {
         visible: !source.transparent && source.alphaTest === 0,
         thickness: OUTLINE_THICKNESS * this.outlineScale,
         color: this.outlineColor.toArray(),
       }
-      if (toon.transparent === source.transparent) continue
-      toon.transparent = source.transparent
-      toon.needsUpdate = true
+      if (alphaTestChanged || transparentChanged) toon.needsUpdate = true
     }
   }
 

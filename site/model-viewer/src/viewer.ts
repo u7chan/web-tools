@@ -25,7 +25,6 @@ import {
   RepeatWrapping,
   Scene,
   type Side,
-  SkeletonHelper,
   Spherical,
   SRGBColorSpace,
   Timer,
@@ -35,6 +34,15 @@ import {
 } from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
+import { BoneOverlay } from "./bone-helper.ts"
+import {
+  BoneLabelLayer,
+  type ProjectedBone,
+  pickHoveredBone,
+  placeBoneLabels,
+  projectBones,
+  type SkeletonLabelMode,
+} from "./bone-labels.ts"
 import type { LoadedModel } from "./model.ts"
 import {
   Axes,
@@ -65,6 +73,8 @@ export type Settings = {
   exposure: number
   /** "auto" keeps the light over the viewer's shoulder. */
   light: "auto" | "custom"
+  /** Towards the chosen light in scene space. Null until one is chosen. */
+  lightDirection: [number, number, number] | null
   rotateSpeed: number
   autoRotate: boolean
   axes: boolean
@@ -78,6 +88,9 @@ export type Settings = {
   floorColor: string
   doubleSided: boolean
   skeleton: boolean
+  skeletonXray: boolean
+  skeletonLabels: SkeletonLabelMode
+  skeletonGhost: boolean
   grounded: boolean
 }
 
@@ -101,6 +114,8 @@ const EMPTY_BOUNDS = new Box3(
 const FRAME_MARGIN = 1.28
 const TRANSITION_SECONDS = 0.45
 const GIZMO_PIXELS = 84
+/** Model opacity while "モデルを半透明" is active with bones shown. */
+const GHOST_OPACITY = 0.32
 /** A press that moves farther than this is a drag, not a click. */
 const CLICK_PIXELS = 5
 const FPS_INTERVAL = 500
@@ -145,7 +160,11 @@ export class Viewer {
   onFps: ((fps: number) => void) | null = null
   /** Reports the direction towards the light as seen by the camera. */
   onLightChange: ((direction: Vector3) => void) | null = null
-  onGridChange: ((cell: number) => void) | null = null
+  /** Reports the chosen light direction in scene space when it changes. */
+  onLightDirectionChange:
+    | ((direction: [number, number, number]) => void)
+    | null = null
+  onGridChange: ((cell: number | null) => void) | null = null
 
   private readonly stage: HTMLElement
   private readonly settings: Settings
@@ -188,11 +207,26 @@ export class Viewer {
   private reach = 10
   private originals = new Map<Mesh, Material | Material[]>()
   private originalSides = new Map<Material, Side>()
+  private materialBase = new Map<
+    Material,
+    {
+      opacity: number
+      alphaTest: number
+      wasTransparent: boolean
+      transparent: boolean
+      depthWrite: boolean
+    }
+  >()
   private wires = new Map<Mesh, LineSegments>()
   private hidden = new Set<Mesh>()
   private readonly selectionMaterial = createHighlightMaterial()
   private selection: { mesh: Mesh; highlight: Mesh } | null = null
-  private skeleton: SkeletonHelper | null = null
+  private skeleton: BoneOverlay | null = null
+  private readonly boneLabels: BoneLabelLayer
+  private readonly labelScratch = new Vector3()
+  private projectedBones: ProjectedBone[] = []
+  private hoveredBone: number | null = null
+  private isLightBackground = false
   private highlight: { box: Box3Helper; until: number } | null = null
 
   private mixer: AnimationMixer | null = null
@@ -210,6 +244,10 @@ export class Viewer {
   constructor(stage: HTMLElement, settings: Settings) {
     this.stage = stage
     this.settings = settings
+    if (settings.lightDirection) {
+      const direction = new Vector3(...settings.lightDirection)
+      if (direction.lengthSq() > 1e-8) this.customLight = direction.normalize()
+    }
     const { renderer, scene } = this
     renderer.toneMapping = NeutralToneMapping
     renderer.autoClear = false
@@ -217,6 +255,7 @@ export class Viewer {
     renderer.domElement.setAttribute("role", "img")
     renderer.domElement.setAttribute("aria-label", "3Dモデル")
     stage.prepend(renderer.domElement)
+    this.boneLabels = new BoneLabelLayer(renderer.domElement)
 
     const environment = new PMREMGenerator(renderer)
     scene.environment = environment.fromScene(
@@ -242,6 +281,7 @@ export class Viewer {
       RIGHT: MOUSE.ROTATE,
     }
     this.setUpSelection(renderer.domElement)
+    this.setUpBoneHover(renderer.domElement)
     renderer.domElement.addEventListener("mousedown", (event) => {
       // Keeps Windows browsers from starting autoscroll.
       if (event.button === 1) event.preventDefault()
@@ -281,6 +321,32 @@ export class Viewer {
       )
       this.select(pickMesh(shown, point, this.camera))
     })
+  }
+
+  private setUpBoneHover(canvas: HTMLCanvasElement) {
+    const clear = () => this.setHoveredBone(null)
+    canvas.addEventListener("pointermove", (event) => {
+      if (event.buttons !== 0 || !this.skeleton?.visible) {
+        clear()
+        return
+      }
+      const { left, top } = canvas.getBoundingClientRect()
+      const hit = pickHoveredBone(
+        this.projectedBones,
+        event.clientX - left,
+        event.clientY - top,
+      )
+      this.setHoveredBone(hit)
+    })
+    canvas.addEventListener("pointerdown", clear)
+    canvas.addEventListener("pointerleave", clear)
+  }
+
+  private setHoveredBone(index: number | null) {
+    if (this.hoveredBone === index) return
+    this.hoveredBone = index
+    this.skeleton?.setHighlight(index)
+    this.invalidate()
   }
 
   select(mesh: Mesh | null) {
@@ -325,11 +391,18 @@ export class Viewer {
     }
     for (const material of model.materials.keys()) {
       this.originalSides.set(material, material.side)
+      this.materialBase.set(material, {
+        opacity: material.opacity,
+        alphaTest: material.alphaTest,
+        wasTransparent: material.transparent,
+        transparent: material.transparent,
+        depthWrite: material.depthWrite,
+      })
     }
     this.restBounds.setFromObject(model.root)
 
     if (model.boneCount > 0) {
-      this.skeleton = new SkeletonHelper(model.root)
+      this.skeleton = new BoneOverlay(model.root)
       this.scene.add(this.skeleton)
     }
     this.mixer = new AnimationMixer(model.root)
@@ -351,6 +424,9 @@ export class Viewer {
     this.skeleton?.removeFromParent()
     this.skeleton?.dispose()
     this.skeleton = null
+    this.projectedBones = []
+    this.hoveredBone = null
+    this.boneLabels.clear()
     if (this.model) {
       for (const [mesh, material] of this.originals) mesh.material = material
       this.holder.remove(this.model.root)
@@ -360,6 +436,7 @@ export class Viewer {
     this.toon.clear()
     this.originals.clear()
     this.originalSides.clear()
+    this.materialBase.clear()
     this.wires.clear()
     this.hidden.clear()
   }
@@ -367,6 +444,15 @@ export class Viewer {
   update(changes: Partial<Settings>) {
     const pose = this.pose()
     Object.assign(this.settings, changes)
+    if (changes.lightDirection !== undefined) {
+      if (changes.lightDirection) {
+        const direction = new Vector3(...changes.lightDirection)
+        this.customLight =
+          direction.lengthSq() > 1e-8 ? direction.normalize() : null
+      } else {
+        this.customLight = null
+      }
+    }
     this.applySettings()
     if (changes.projection) this.applyPose(pose)
     if (changes.grounded !== undefined) this.fit()
@@ -378,6 +464,13 @@ export class Viewer {
       .clone()
       .applyQuaternion(this.camera.quaternion)
       .normalize()
+    const tuple: [number, number, number] = [
+      this.customLight.x,
+      this.customLight.y,
+      this.customLight.z,
+    ]
+    this.settings.lightDirection = tuple
+    this.onLightDirectionChange?.(tuple)
     this.invalidate()
   }
 
@@ -385,7 +478,12 @@ export class Viewer {
     const { quaternion } = this.camera
     const isCustom = this.settings.light === "custom"
     const auto = AUTO_LIGHT.clone().applyQuaternion(quaternion)
-    if (isCustom) this.customLight ??= auto
+    if (isCustom && !this.customLight) {
+      this.customLight = auto
+      const tuple: [number, number, number] = [auto.x, auto.y, auto.z]
+      this.settings.lightDirection = tuple
+      this.onLightDirectionChange?.(tuple)
+    }
     const light = (isCustom && this.customLight) || auto
     this.key.target.position.copy(this.controls.target)
     this.key.position.copy(this.controls.target).add(light)
@@ -448,7 +546,7 @@ export class Viewer {
       { X: across, Y: Math.max(across, size.y * 1.04), Z: across },
       this.radius * 0.011,
     )
-    this.onGridChange?.(this.grid.cell)
+    this.onGridChange?.(this.settings.grid ? this.grid.cell : null)
 
     this.controls.minDistance = this.radius * 0.02
     this.controls.maxDistance = this.radius * 30
@@ -456,10 +554,41 @@ export class Viewer {
     this.controls.maxZoom = 1 / (this.controls.minDistance * HALF_FOV_TANGENT)
   }
 
+  setMaterialOpacity(material: Material, opacity: number) {
+    const base = this.materialBase.get(material)
+    if (base) {
+      base.opacity = opacity
+      base.transparent = base.wasTransparent || opacity < 1
+    } else {
+      material.opacity = opacity
+      material.transparent = opacity < 1
+      material.needsUpdate = true
+    }
+    this.applyMaterials()
+  }
+
   private applyMaterials() {
-    const { shading, doubleSided } = this.settings
+    const { shading, doubleSided, skeleton, skeletonGhost } = this.settings
+    const isGhost = skeleton && skeletonGhost && this.skeleton !== null
     for (const [material, side] of this.originalSides) {
       this.prepareSurface(material, doubleSided ? DoubleSide : side)
+      const base = this.materialBase.get(material)
+      if (!base) continue
+      const opacity = isGhost ? base.opacity * GHOST_OPACITY : base.opacity
+      const alphaTest = isGhost
+        ? base.alphaTest * GHOST_OPACITY
+        : base.alphaTest
+      const transparent = isGhost || base.transparent
+      const depthWrite = isGhost ? false : base.depthWrite
+      const alphaTestChanged = material.alphaTest > 0 !== alphaTest > 0
+      const transparentChanged = material.transparent !== transparent
+      material.opacity = opacity
+      material.alphaTest = alphaTest
+      material.depthWrite = depthWrite
+      material.transparent = transparent
+      if (alphaTestChanged || transparentChanged) {
+        material.needsUpdate = true
+      }
     }
     const isToon = shading === "toon"
     // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
@@ -472,6 +601,12 @@ export class Viewer {
     this.toonFill.visible = isToon
     for (const material of Object.values(this.overrides)) {
       this.prepareSurface(material, doubleSided ? DoubleSide : 0)
+      material.opacity = isGhost ? GHOST_OPACITY : 1
+      material.depthWrite = !isGhost
+      if (material.transparent !== isGhost) {
+        material.transparent = isGhost
+        material.needsUpdate = true
+      }
     }
     for (const [mesh, original] of this.originals) {
       if (shading === "original") mesh.material = original
@@ -503,8 +638,16 @@ export class Viewer {
   }
 
   private applyVisibility() {
-    const { wireframe, axes, axesDepth, grid, floor, floorShade, skeleton } =
-      this.settings
+    const {
+      wireframe,
+      axes,
+      axesDepth,
+      grid,
+      floor,
+      floorShade,
+      skeleton,
+      skeletonXray,
+    } = this.settings
     if (wireframe !== "off") this.ensureWires()
     // Layers hide one mesh without also hiding the meshes parented to it.
     const show = (object: Mesh | LineSegments, visible: boolean) =>
@@ -525,7 +668,15 @@ export class Viewer {
     this.floor.visible = floor
     this.floor.setShaded(floorShade)
     this.grid.showAxisLines(axes)
-    if (this.skeleton) this.skeleton.visible = skeleton
+    if (this.skeleton) {
+      this.skeleton.visible = skeleton
+      this.skeleton.setXray(skeletonXray)
+      if (!skeleton) {
+        this.projectedBones = []
+        this.setHoveredBone(null)
+        this.boneLabels.clear()
+      }
+    }
     this.invalidate()
   }
 
@@ -551,8 +702,10 @@ export class Viewer {
     )
     this.renderer.setClearColor(color)
     const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
-    const ink = new Color(luminance > 0.2 ? 0x1a242b : 0xdce4e8)
+    this.isLightBackground = luminance > 0.2
+    const ink = new Color(this.isLightBackground ? 0x1a242b : 0xdce4e8)
     this.grid.setInk(ink)
+    this.skeleton?.setPalette(this.isLightBackground)
     this.floor.setColor(
       floorTint === "custom"
         ? new Color(floorColor)
@@ -755,8 +908,10 @@ export class Viewer {
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.stage
     if (width === 0 || height === 0) return
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    const dpr = Math.min(devicePixelRatio, 2)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(width, height)
+    this.boneLabels.resize(width, height, dpr)
     const aspect = width / height
     this.perspective.aspect = aspect
     this.orthographic.left = -aspect
@@ -808,6 +963,10 @@ export class Viewer {
     this.aimLight()
 
     this.axes.facing(camera.getWorldDirection(new Vector3()))
+    if (this.skeleton?.visible) {
+      this.holder.updateMatrixWorld(true)
+      this.skeleton.update()
+    }
 
     renderer.clear()
     if (this.settings.shading === "toon") {
@@ -820,6 +979,33 @@ export class Viewer {
     }
     renderer.render(this.scene, camera)
     if (this.settings.axes) this.renderGizmo()
+    this.renderBoneLabels()
+  }
+
+  private renderBoneLabels() {
+    if (!this.skeleton?.visible) {
+      this.projectedBones = []
+      this.boneLabels.clear()
+      return
+    }
+    const { clientWidth: width, clientHeight: height } = this.stage
+    if (width === 0 || height === 0) return
+    this.projectedBones = projectBones(
+      this.skeleton.entries,
+      this.skeleton.positions,
+      this.camera,
+      width,
+      height,
+      this.labelScratch,
+    )
+    const placed = placeBoneLabels(
+      this.projectedBones,
+      this.settings.skeletonLabels,
+      this.hoveredBone,
+      { width, height },
+      (text) => this.boneLabels.measureText(text),
+    )
+    this.boneLabels.draw(placed, this.isLightBackground)
   }
 
   private renderGizmo() {
@@ -844,6 +1030,17 @@ export class Viewer {
     this.render()
     if (highlight) highlight.visible = true
     this.invalidate()
+    if (this.boneLabels.hasVisibleContent) {
+      const composite = document.createElement("canvas")
+      composite.width = this.renderer.domElement.width
+      composite.height = this.renderer.domElement.height
+      const ctx = composite.getContext("2d")
+      if (ctx) {
+        ctx.drawImage(this.renderer.domElement, 0, 0)
+        ctx.drawImage(this.boneLabels.canvas, 0, 0)
+        return new Promise((resolve) => composite.toBlob(resolve, "image/png"))
+      }
+    }
     return new Promise((resolve) =>
       this.renderer.domElement.toBlob(resolve, "image/png"),
     )

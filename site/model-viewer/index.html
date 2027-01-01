@@ -68,8 +68,14 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5v14l11-7z" /><path class="pause" d="M8 5v14M16 5v14" /></svg>
           </button>
           <select id="clip" aria-label="アニメーション"></select>
-          <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="再生位置" />
-          <output id="time"></output>
+          <div class="scrubber" id="scrubber">
+            <input type="range" id="seek" min="0" max="1" step="any" value="0" aria-label="再生位置" />
+            <div class="ticks" id="ticks" aria-hidden="true"></div>
+          </div>
+          <output class="readout" id="readout">
+            <span id="frame"></span>
+            <span id="time"></span>
+          </output>
           <select id="speed" aria-label="再生速度">
             <option value="0.25">0.25×</option>
             <option value="0.5">0.5×</option>
@@ -200,9 +206,27 @@
           </div>
           <label class="switch"><span>両面を表示</span><input type="checkbox" name="doubleSided" /></label>
           <label class="switch" id="skeleton-row"><span>ボーン</span><input type="checkbox" name="skeleton" /></label>
+          <div class="field" id="skeleton-fields">
+            <label class="switch">
+              <span>常に手前に表示<small>オフにするとモデルの奥に隠れます</small></span>
+              <input type="checkbox" name="skeletonXray" checked />
+            </label>
+            <fieldset class="field">
+              <legend>ラベル</legend>
+              <div class="segmented wide">
+                <label><input type="radio" name="skeletonLabels" value="off" checked />なし</label>
+                <label><input type="radio" name="skeletonLabels" value="index" />番号</label>
+                <label><input type="radio" name="skeletonLabels" value="name" />名前</label>
+              </div>
+            </fieldset>
+            <label class="switch">
+              <span>モデルを半透明<small>ボーンの位置関係を見やすくします</small></span>
+              <input type="checkbox" name="skeletonGhost" />
+            </label>
+          </div>
           <label class="switch">
-            <span>床の中央に置く<small>オフにするとファイル内の座標のまま表示します</small></span>
-            <input type="checkbox" name="grounded" checked />
+            <span>モデルを中央・床に揃える<small>全体の中心を原点、底面を床（Y=0）にずらして表示します</small></span>
+            <input type="checkbox" name="grounded" />
           </label>
         </section>
 

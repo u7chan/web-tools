@@ -35,7 +35,7 @@ const nameOf = (model: LoadedModel, mesh: Mesh) =>
 
 export function renderHud(
   model: LoadedModel,
-  gridCell: number,
+  gridCell: number | null,
   selected: Mesh | null,
 ) {
   const total = sumStats(model.stats.values())
@@ -48,7 +48,7 @@ export function renderHud(
       "三角形",
       total.triangles === total.polygons ? null : formatCount(total.triangles),
     ],
-    ["1マス", formatLength(gridCell * unit)],
+    ["1マス", gridCell === null ? null : formatLength(gridCell * unit)],
     ["選択", selected && nameOf(model, selected)],
   ])
 }
@@ -155,16 +155,9 @@ export function renderMaterials(model: LoadedModel, viewer: Viewer) {
       step: "0.01",
       value: String(material.opacity),
       oninput: () => {
-        material.opacity = Number(opacity.value)
-        const isTransparent = wasTransparent || material.opacity < 1
-        if (material.transparent !== isTransparent) {
-          material.transparent = isTransparent
-          material.needsUpdate = true
-        }
-        viewer.invalidate()
+        viewer.setMaterialOpacity(material, Number(opacity.value))
       },
     })
-    const wasTransparent = material.transparent
     opacity.setAttribute("aria-label", `${name} の不透明度`)
 
     const kind = material.type.replace(/^Mesh|Material$/g, "")
