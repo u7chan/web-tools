@@ -7,6 +7,7 @@ import {
   DirectionalLight,
   DoubleSide,
   Float32BufferAttribute,
+  type GeometryGroup,
   Group,
   MathUtils,
   Mesh,
@@ -113,6 +114,24 @@ export class FloorGrid extends Mesh<PlaneGeometry, ShaderMaterial> {
 
   showAxisLines(visible: boolean) {
     this.set("showAxes", visible ? 1 : 0)
+  }
+}
+
+/** Lets a mesh cast a shadow, except from surfaces faded out completely. */
+export function castVisibleShadow(mesh: Mesh) {
+  mesh.castShadow = true
+  // three.js ignores opacity here. It calls this once for each material group,
+  // which its typings mistake for a scene group.
+  mesh.onBeforeShadow = (_r, _o, _c, _s, _g, depthMaterial, group) => {
+    const { material } = mesh
+    const shown = Array.isArray(material)
+      ? material[(group as unknown as GeometryGroup | null)?.materialIndex ?? 0]
+      : material
+    depthMaterial.depthWrite = !(shown?.transparent && shown.opacity === 0)
+  }
+  // The depth material is shared between meshes.
+  mesh.onAfterShadow = (_r, _o, _c, _s, _g, depthMaterial) => {
+    depthMaterial.depthWrite = true
   }
 }
 

@@ -36,7 +36,12 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import type { LoadedModel } from "./model.ts"
-import { Axes, FloorDisc, FloorGrid } from "./scene-helpers.ts"
+import {
+  Axes,
+  castVisibleShadow,
+  FloorDisc,
+  FloorGrid,
+} from "./scene-helpers.ts"
 import {
   createHighlight,
   createHighlightMaterial,
@@ -315,7 +320,7 @@ export class Viewer {
       // Skinned parts leave their rest-pose bounds while animating.
       mesh.frustumCulled = false
       // Only the floor disc receives shadows.
-      mesh.castShadow = true
+      castVisibleShadow(mesh)
       this.originals.set(mesh, mesh.material)
     }
     for (const material of model.materials.keys()) {
