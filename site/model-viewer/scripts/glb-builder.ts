@@ -10,6 +10,7 @@ const INDEX_BUFFER = 34963
 export class GlbBuilder {
   readonly nodes: Json[] = []
   readonly materials: Json[] = []
+  readonly skins: Json[] = []
   readonly animations: Json[] = []
   readonly sceneRoots: number[] = []
   private readonly meshes: Json[] = []
@@ -53,7 +54,35 @@ export class GlbBuilder {
     return this.accessors.length - 1
   }
 
-  addMesh(name: string, source: PolyMesh, scale: number, material: number) {
+  addMat4s(matrices: number[][]) {
+    const data = new Float32Array(matrices.flat())
+    this.accessors.push({
+      bufferView: this.addView(new Uint8Array(data.buffer)),
+      componentType: FLOAT,
+      count: matrices.length,
+      type: "MAT4",
+    })
+    return this.accessors.length - 1
+  }
+
+  private addJoints(rows: [number, number, number, number][]) {
+    const data = new Uint16Array(rows.flat())
+    this.accessors.push({
+      bufferView: this.addView(new Uint8Array(data.buffer), VERTEX_BUFFER),
+      componentType: UNSIGNED_SHORT,
+      count: rows.length,
+      type: "VEC4",
+    })
+    return this.accessors.length - 1
+  }
+
+  addMesh(
+    name: string,
+    source: PolyMesh,
+    scale: number,
+    material: number,
+    skinJoint?: number,
+  ) {
     const positions: number[][] = []
     const normals: number[][] = []
     const uvs: number[][] = []
@@ -78,13 +107,22 @@ export class GlbBuilder {
       }
     })
 
-    const attributes = {
+    const attributes: Record<string, number> = {
       POSITION: this.addFloats(positions, {
         target: VERTEX_BUFFER,
         bounds: true,
       }),
       NORMAL: this.addFloats(normals, { target: VERTEX_BUFFER }),
       TEXCOORD_0: this.addFloats(uvs, { target: VERTEX_BUFFER }),
+    }
+    if (skinJoint !== undefined) {
+      attributes.JOINTS_0 = this.addJoints(
+        positions.map(() => [skinJoint, 0, 0, 0]),
+      )
+      attributes.WEIGHTS_0 = this.addFloats(
+        positions.map(() => [1, 0, 0, 0]),
+        { target: VERTEX_BUFFER },
+      )
     }
     this.accessors.push({
       bufferView: this.addView(
@@ -122,6 +160,7 @@ export class GlbBuilder {
       nodes: this.nodes,
       meshes: this.meshes,
       materials: this.materials,
+      ...(this.skins.length > 0 && { skins: this.skins }),
       textures: this.images.map((_, source) => ({ source })),
       images: this.images,
       animations: this.animations,
