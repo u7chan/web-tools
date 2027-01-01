@@ -1,0 +1,5 @@
+{
+  "title": "3Dモデルビューア",
+  "description": "GLB / glTF / FBX をその場で開いて、形状・マテリアル・アニメーションを確認できます。ファイルは端末の外に送信されません。",
+  "tags": ["GLB", "glTF", "FBX", "three.js"]
+}
