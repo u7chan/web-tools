@@ -2,6 +2,7 @@ import type { Mesh } from "three"
 import sampleUrl from "../assets/sample-robot.glb?url"
 import { collectDroppedFiles } from "./collect-files.ts"
 import { create, find } from "./dom.ts"
+import { setUpLightPad } from "./light-pad.ts"
 import { isCompanionFile, isModelFile, loadModel } from "./load-model.ts"
 import { type LoadedModel, ModelLoadError } from "./model.ts"
 import {
@@ -23,11 +24,17 @@ const settings: Settings = {
   background: "auto",
   backgroundColor: "#8fb8de",
   exposure: 1,
+  light: "auto",
   rotateSpeed: 2,
   autoRotate: false,
   axes: true,
   axesDepth: true,
   grid: true,
+  floor: false,
+  floorShade: true,
+  floorScale: 1,
+  floorTint: "auto",
+  floorColor: "#c9a77c",
   doubleSided: false,
   skeleton: false,
   grounded: true,
@@ -165,7 +172,9 @@ function run(viewer: Viewer) {
 
   setUpFileInputs(openFiles)
   setUpSettings(viewer)
-  setUpBackgroundColor()
+  setUpLightPad(viewer)
+  setUpCustomColor("background", "backgroundColor")
+  setUpCustomColor("floorTint", "floorColor")
   setUpViews(viewer)
   setUpScreenshot(viewer, () => current?.file.name ?? "model")
   setUpShortcuts(viewer)
@@ -235,12 +244,12 @@ function setUpSettings(viewer: Viewer) {
   }
 }
 
-/** Picking a colour also switches to it, whichever background was active. */
-function setUpBackgroundColor() {
+/** Picking a colour also switches to it, whichever choice was active. */
+function setUpCustomColor(choice: string, colorName: string) {
   const custom = find<HTMLInputElement>(
-    'input[name="background"][value="custom"]',
+    `input[name="${choice}"][value="custom"]`,
   )
-  const color = find('input[name="backgroundColor"]')
+  const color = find(`input[name="${colorName}"]`)
   const choose = () => {
     if (!custom.checked) custom.click()
   }

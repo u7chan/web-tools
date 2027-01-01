@@ -134,6 +134,10 @@ fieldset {
   inset: 0;
 }
 
+.stage.aiming canvas {
+  cursor: move;
+}
+
 .hud {
   position: absolute;
   top: 12px;
@@ -485,8 +489,51 @@ select {
   display: none;
 }
 
-#toon-fields .switch {
+.panel:not(:has([name="floor"]:checked)) #floor-fields {
+  display: none;
+}
+
+#floor-fields {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+#floor-fields fieldset {
+  margin-left: auto;
+}
+
+#toon-fields .switch,
+#floor-fields .switch {
   border-top: 0;
+}
+
+.light {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.light > div {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  color: var(--muted);
+}
+
+#light-pad {
+  flex: none;
+  width: 128px;
+  height: 128px;
+  border-radius: var(--radius);
+  background: light-dark(#8b959c, #0f1315);
+  color: var(--accent);
+  cursor: grab;
+  touch-action: none;
+}
+
+#light-pad:active {
+  cursor: grabbing;
 }
 
 .switch {
@@ -650,6 +697,7 @@ select {
 
 .swatch {
   display: flex;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   margin-top: 8px;
