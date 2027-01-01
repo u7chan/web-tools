@@ -40,6 +40,7 @@ import { Axes, FloorGrid } from "./scene-helpers.ts"
 import {
   createHighlight,
   createHighlightMaterial,
+  highlightSide,
   pickMesh,
 } from "./selection.ts"
 import { ToonStyle } from "./toon.ts"
@@ -264,9 +265,18 @@ export class Viewer {
       const highlight = createHighlight(mesh, this.selectionMaterial)
       mesh.add(highlight)
       this.selection = { mesh, highlight }
+      this.syncHighlightSide()
     }
     this.applyVisibility()
     this.onSelect?.(mesh)
+  }
+
+  private syncHighlightSide() {
+    if (!this.selection) return
+    const side = highlightSide(this.selection.mesh.material)
+    if (this.selectionMaterial.side === side) return
+    this.selectionMaterial.side = side
+    this.selectionMaterial.needsUpdate = true
   }
 
   invalidate() {
@@ -408,6 +418,7 @@ export class Viewer {
         mesh.material = this.toonMaterials(mesh, original)
       else mesh.material = this.overrides[shading]
     }
+    this.syncHighlightSide()
     this.invalidate()
   }
 

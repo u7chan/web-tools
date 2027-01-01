@@ -1,9 +1,11 @@
 import {
   type Camera,
+  DoubleSide,
   type Material,
   type Mesh,
   MeshBasicMaterial,
   Raycaster,
+  type Side,
   SkinnedMesh,
   type Vector2,
 } from "three"
@@ -50,6 +52,12 @@ export function createHighlightMaterial(): Material {
   })
   material.userData.outlineParameters = { visible: false }
   return material
+}
+
+/** The side to highlight so that every face that can be clicked is tinted. */
+export function highlightSide(shown: Material | Material[]): Side {
+  const [side, ...others] = new Set([shown].flat().map(({ side }) => side))
+  return side === undefined || others.length > 0 ? DoubleSide : side
 }
 
 /** A tinted copy that shares the mesh's geometry and follows its animation. */

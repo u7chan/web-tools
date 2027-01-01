@@ -3,6 +3,7 @@ import {
   type Color,
   DataTexture,
   type Material,
+  type Mesh,
   MeshToonMaterial,
   NearestFilter,
   type Object3D,
@@ -36,6 +37,25 @@ function shadeSteps() {
   steps.minFilter = steps.magFilter = NearestFilter
   steps.needsUpdate = true
   return steps
+}
+
+/**
+ * Runs `draw` with only the meshes that can have an outline. OutlineEffect would
+ * draw everything else as is, blending translucent surfaces twice.
+ */
+export function withOutlinedMeshesOnly(model: Object3D, draw: () => void) {
+  const masks = new Map<Object3D, number>()
+  model.traverse((object) => {
+    const { isMesh, geometry } = object as Mesh
+    if (isMesh && geometry.hasAttribute("normal")) return
+    masks.set(object, object.layers.mask)
+    object.layers.disableAll()
+  })
+  try {
+    draw()
+  } finally {
+    for (const [object, mask] of masks) object.layers.mask = mask
+  }
 }
 
 /** Draws a model with stepped shading and an ink outline. */
@@ -98,7 +118,9 @@ export class ToonStyle {
 
   /** Has to run before the model is drawn, which then covers the hull's inside. */
   renderOutline(model: Object3D, camera: Camera) {
-    this.outline.renderOutline(model as never, camera)
+    withOutlinedMeshesOnly(model, () =>
+      this.outline.renderOutline(model as never, camera),
+    )
   }
 
   clear() {
