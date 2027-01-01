@@ -36,7 +36,12 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import type { LoadedModel } from "./model.ts"
-import { Axes, FloorGrid } from "./scene-helpers.ts"
+import {
+  Axes,
+  castVisibleShadow,
+  FloorDisc,
+  FloorGrid,
+} from "./scene-helpers.ts"
 import {
   createHighlight,
   createHighlightMaterial,
@@ -51,14 +56,26 @@ export type Settings = {
   projection: "perspective" | "orthographic"
   wireframe: "off" | "overlay" | "only"
   shading: "original" | "toon" | "clay" | "normal" | "uv"
+  toonShade: boolean
+  /** Relative to the default thickness. */
+  outlineScale: number
+  outlineColor: string
   background: "auto" | "white" | "gray" | "black" | "custom"
   backgroundColor: string
   exposure: number
+  /** "auto" keeps the light over the viewer's shoulder. */
+  light: "auto" | "custom"
   rotateSpeed: number
   autoRotate: boolean
   axes: boolean
   axesDepth: boolean
   grid: boolean
+  floor: boolean
+  floorShade: boolean
+  /** Relative to the size that suits the model. */
+  floorScale: number
+  floorTint: "auto" | "custom"
+  floorColor: string
   doubleSided: boolean
   skeleton: boolean
   grounded: boolean
@@ -73,6 +90,8 @@ const VIEWS: Record<ViewName, { theta: number; phi: number }> = {
   top: { theta: 0, phi: 0.0001 },
 }
 const BACKGROUNDS = { white: "#ffffff", gray: "#7d8489", black: "#0b0d0e" }
+/** Towards the light, as seen by the camera. */
+const AUTO_LIGHT = new Vector3(-0.5, 0.8, 1).normalize()
 const HALF_FOV_TANGENT = Math.tan(MathUtils.degToRad(35 / 2))
 /** Stands in for a model that is not loaded yet or has no extent. */
 const EMPTY_BOUNDS = new Box3(
@@ -124,6 +143,8 @@ export class Viewer {
   onViewChange: ((view: ViewName | null) => void) | null = null
   onSelect: ((mesh: Mesh | null) => void) | null = null
   onFps: ((fps: number) => void) | null = null
+  /** Reports the direction towards the light as seen by the camera. */
+  onLightChange: ((direction: Vector3) => void) | null = null
   onGridChange: ((cell: number) => void) | null = null
 
   private readonly stage: HTMLElement
@@ -136,6 +157,7 @@ export class Viewer {
 
   private readonly holder = new Group()
   private readonly grid = new FloorGrid()
+  private readonly floor = new FloorDisc()
   private readonly axes = new Axes()
   private readonly key = new DirectionalLight(0xffffff, 1.6)
   private readonly fill = new HemisphereLight(0xffffff, 0x8d949a, 0)
@@ -180,6 +202,9 @@ export class Viewer {
   private transition: { from: Pose; to: Pose; progress: number } | null = null
   private isFramed = true
   private needsRender = true
+  /** Towards the chosen light, fixed to the scene. Null until one is chosen. */
+  private customLight: Vector3 | null = null
+  private readonly reportedLight = new Vector3()
   private fpsWindow = { start: 0, frames: 0 }
 
   constructor(stage: HTMLElement, settings: Settings) {
@@ -188,6 +213,7 @@ export class Viewer {
     const { renderer, scene } = this
     renderer.toneMapping = NeutralToneMapping
     renderer.autoClear = false
+    renderer.shadowMap.enabled = true
     renderer.domElement.setAttribute("role", "img")
     renderer.domElement.setAttribute("aria-label", "3Dモデル")
     stage.prepend(renderer.domElement)
@@ -200,7 +226,7 @@ export class Viewer {
     environment.dispose()
 
     scene.add(this.holder, this.grid, this.axes, this.key, this.key.target)
-    scene.add(this.fill, this.toonFill)
+    scene.add(this.fill, this.toonFill, this.floor)
     this.gizmoScene.add(new Axes().layout({ X: 0.9, Y: 0.9, Z: 0.9 }, 0.04))
     this.overrides.normal.toneMapped = false
     this.wireMaterial.toneMapped = false
@@ -293,6 +319,8 @@ export class Viewer {
     for (const mesh of model.meshes) {
       // Skinned parts leave their rest-pose bounds while animating.
       mesh.frustumCulled = false
+      // Only the floor disc receives shadows.
+      castVisibleShadow(mesh)
       this.originals.set(mesh, mesh.material)
     }
     for (const material of model.materials.keys()) {
@@ -345,12 +373,40 @@ export class Viewer {
     if (changes.autoRotate) this.onViewChange?.(null)
   }
 
+  setLightFromView(direction: Vector3) {
+    this.customLight = direction
+      .clone()
+      .applyQuaternion(this.camera.quaternion)
+      .normalize()
+    this.invalidate()
+  }
+
+  private aimLight() {
+    const { quaternion } = this.camera
+    const isCustom = this.settings.light === "custom"
+    const auto = AUTO_LIGHT.clone().applyQuaternion(quaternion)
+    if (isCustom) this.customLight ??= auto
+    const light = (isCustom && this.customLight) || auto
+    this.key.target.position.copy(this.controls.target)
+    this.key.position.copy(this.controls.target).add(light)
+    // A shadow that turned with the camera would be distracting.
+    this.floor.aimShadow(isCustom ? light : null)
+
+    const seen = light.clone().applyQuaternion(quaternion.clone().invert())
+    if (seen.distanceToSquared(this.reportedLight) < 1e-8) return
+    this.reportedLight.copy(seen)
+    this.onLightChange?.(seen)
+  }
+
   private applySettings() {
     const { settings } = this
     this.controls.object = this.camera
     this.controls.autoRotate = settings.autoRotate
     this.controls.autoRotateSpeed = settings.rotateSpeed
     this.renderer.toneMappingExposure = settings.exposure
+    this.toon.setShaded(settings.toonShade)
+    this.toon.outlineScale = settings.outlineScale
+    this.toon.outlineColor.set(settings.outlineColor)
     this.applyPlacement()
     this.applyMaterials()
     this.applyVisibility()
@@ -386,6 +442,7 @@ export class Viewer {
     this.grid.fit(Math.max(size.x, size.y, size.z), this.reach)
     // Keeps the grid from flickering through a flat underside resting on it.
     this.grid.position.y = -this.radius * 0.001
+    this.floor.fit(this.bounds, this.radius, this.settings.floorScale)
     const across = Math.max(size.x / 2, size.z / 2, this.radius * 0.45) * 1.45
     this.axes.layout(
       { X: across, Y: Math.max(across, size.y * 1.04), Z: across },
@@ -407,7 +464,11 @@ export class Viewer {
     const isToon = shading === "toon"
     // Image-based lighting does not reach the Phong/Lambert materials FBX uses.
     const isFbx = this.model?.about.format.startsWith("FBX") ?? false
-    this.fill.intensity = isFbx && !isToon ? 2.2 : 0
+    // Light from all around would hide where a chosen light comes from.
+    const isDirected = this.settings.light === "custom" && !isToon
+    this.key.intensity = isDirected ? 3 : 1.6
+    this.scene.environmentIntensity = isDirected ? 0.4 : 1
+    this.fill.intensity = isFbx && !isToon ? (isDirected ? 0.9 : 2.2) : 0
     this.toonFill.visible = isToon
     for (const material of Object.values(this.overrides)) {
       this.prepareSurface(material, doubleSided ? DoubleSide : 0)
@@ -442,7 +503,8 @@ export class Viewer {
   }
 
   private applyVisibility() {
-    const { wireframe, axes, axesDepth, grid, skeleton } = this.settings
+    const { wireframe, axes, axesDepth, grid, floor, floorShade, skeleton } =
+      this.settings
     if (wireframe !== "off") this.ensureWires()
     // Layers hide one mesh without also hiding the meshes parented to it.
     const show = (object: Mesh | LineSegments, visible: boolean) =>
@@ -460,6 +522,8 @@ export class Viewer {
     this.axes.visible = axes
     this.axes.setDepthTest(axesDepth)
     this.grid.visible = grid
+    this.floor.visible = floor
+    this.floor.setShaded(floorShade)
     this.grid.showAxisLines(axes)
     if (this.skeleton) this.skeleton.visible = skeleton
     this.invalidate()
@@ -476,7 +540,8 @@ export class Viewer {
   }
 
   applyBackground() {
-    const { background, backgroundColor, wireframe } = this.settings
+    const { background, backgroundColor, wireframe, floorTint, floorColor } =
+      this.settings
     const color = new Color(
       background === "auto"
         ? getComputedStyle(this.stage).backgroundColor
@@ -488,6 +553,11 @@ export class Viewer {
     const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
     const ink = new Color(luminance > 0.2 ? 0x1a242b : 0xdce4e8)
     this.grid.setInk(ink)
+    this.floor.setColor(
+      floorTint === "custom"
+        ? new Color(floorColor)
+        : color.clone().lerp(ink, 0.16),
+    )
     this.wireMaterial.color.set(wireframe === "only" ? ink : 0x10181f)
     this.wireMaterial.opacity = wireframe === "only" ? 0.8 : 0.5
     this.invalidate()
@@ -735,11 +805,7 @@ export class Viewer {
     camera.updateProjectionMatrix()
 
     camera.updateMatrixWorld()
-    this.key.target.position.copy(this.controls.target)
-    this.key.position
-      .set(-0.5, 0.8, 1)
-      .applyQuaternion(camera.quaternion)
-      .add(this.controls.target)
+    this.aimLight()
 
     this.axes.facing(camera.getWorldDirection(new Vector3()))
 

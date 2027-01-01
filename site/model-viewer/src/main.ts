@@ -2,6 +2,7 @@ import type { Mesh } from "three"
 import sampleUrl from "../assets/sample-robot.glb?url"
 import { collectDroppedFiles } from "./collect-files.ts"
 import { create, find } from "./dom.ts"
+import { setUpLightPad } from "./light-pad.ts"
 import { isCompanionFile, isModelFile, loadModel } from "./load-model.ts"
 import { type LoadedModel, ModelLoadError } from "./model.ts"
 import {
@@ -17,14 +18,23 @@ const settings: Settings = {
   projection: "perspective",
   wireframe: "off",
   shading: "original",
+  toonShade: true,
+  outlineScale: 1,
+  outlineColor: "#081d29",
   background: "auto",
   backgroundColor: "#8fb8de",
   exposure: 1,
+  light: "auto",
   rotateSpeed: 2,
   autoRotate: false,
   axes: true,
   axesDepth: true,
   grid: true,
+  floor: false,
+  floorShade: true,
+  floorScale: 1,
+  floorTint: "auto",
+  floorColor: "#c9a77c",
   doubleSided: false,
   skeleton: false,
   grounded: true,
@@ -59,20 +69,17 @@ function run(viewer: Viewer) {
   let model: LoadedModel | null = null
   let gridCell = 1
   let selected: Mesh | null = null
-  let fps: number | null = null
   let latestRequest = 0
 
   const updateHud = () => {
-    if (model) renderHud(model, gridCell, selected, fps)
+    if (model) renderHud(model, gridCell, selected)
   }
   viewer.onGridChange = (cell) => {
     gridCell = cell
     updateHud()
   }
   viewer.onFps = (value) => {
-    if (value === fps) return
-    fps = value
-    updateHud()
+    find("#fps").textContent = String(value)
   }
   viewer.onSelect = (mesh) => {
     selected = mesh
@@ -80,6 +87,7 @@ function run(viewer: Viewer) {
     if (model) markSelectedPart(model, mesh)
   }
 
+  setUpHudToggle()
   const motion = setUpMotion(viewer, setUpTimeline(viewer))
 
   async function open(file: File, companions: File[]) {
@@ -164,7 +172,9 @@ function run(viewer: Viewer) {
 
   setUpFileInputs(openFiles)
   setUpSettings(viewer)
-  setUpBackgroundColor()
+  setUpLightPad(viewer)
+  setUpCustomColor("background", "backgroundColor")
+  setUpCustomColor("floorTint", "floorColor")
   setUpViews(viewer)
   setUpScreenshot(viewer, () => current?.file.name ?? "model")
   setUpShortcuts(viewer)
@@ -174,6 +184,16 @@ function run(viewer: Viewer) {
     const sample = new File([await response.blob()], "sample-robot.glb")
     if (latestRequest === 0) await open(sample, [])
   })()
+}
+
+function setUpHudToggle() {
+  const toggle = find("#hud-toggle")
+  // The figures would cover much of the model on a phone.
+  const isSmall = matchMedia("(max-width: 799px), (max-height: 500px)").matches
+  toggle.ariaExpanded = String(!isSmall)
+  toggle.addEventListener("click", () => {
+    toggle.ariaExpanded = String(toggle.ariaExpanded !== "true")
+  })
 }
 
 function setUpFileInputs(openFiles: (files: File[]) => void) {
@@ -224,12 +244,12 @@ function setUpSettings(viewer: Viewer) {
   }
 }
 
-/** Picking a colour also switches to it, whichever background was active. */
-function setUpBackgroundColor() {
+/** Picking a colour also switches to it, whichever choice was active. */
+function setUpCustomColor(choice: string, colorName: string) {
   const custom = find<HTMLInputElement>(
-    'input[name="background"][value="custom"]',
+    `input[name="${choice}"][value="custom"]`,
   )
-  const color = find('input[name="backgroundColor"]')
+  const color = find(`input[name="${colorName}"]`)
   const choose = () => {
     if (!custom.checked) custom.click()
   }

@@ -9,7 +9,9 @@ import {
   Line,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
 } from "three"
+import { castVisibleShadow } from "../src/scene-helpers.ts"
 import { highlightSide } from "../src/selection.ts"
 import { withOutlinedMeshesOnly } from "../src/toon.ts"
 
@@ -47,4 +49,34 @@ test("the highlight covers the sides that the shown materials draw", () => {
   expect(highlightSide([material(FrontSide), material(BackSide)])).toBe(
     DoubleSide,
   )
+})
+
+test("only surfaces faded out completely cast no shadow", () => {
+  const faded = new MeshBasicMaterial({ transparent: true, opacity: 0 })
+  const glass = new MeshBasicMaterial({ transparent: true, opacity: 0.5 })
+  // Without blending the opacity has no effect, so this one is drawn solid.
+  const opaque = new MeshBasicMaterial({ opacity: 0 })
+  const depth = new MeshDepthMaterial()
+  const casts = (mesh: Mesh, materialIndex: number | null) => {
+    const group = materialIndex === null ? null : { materialIndex }
+    const rest = [null, mesh, null, null, mesh.geometry, depth, group] as never
+    mesh.onBeforeShadow(...(rest as Parameters<Mesh["onBeforeShadow"]>))
+    const isCast = depth.depthWrite
+    mesh.onAfterShadow(...(rest as Parameters<Mesh["onAfterShadow"]>))
+    expect(depth.depthWrite).toBe(true)
+    return isCast
+  }
+
+  const parts = new Mesh(new BoxGeometry(), [faded, glass, opaque])
+  castVisibleShadow(parts)
+  expect([0, 1, 2].map((index) => casts(parts, index))).toEqual([
+    false,
+    true,
+    true,
+  ])
+  const single = new Mesh(new BoxGeometry(), faded)
+  castVisibleShadow(single)
+  expect(casts(single, null)).toBe(false)
+  faded.opacity = 1
+  expect(casts(single, null)).toBe(true)
 })

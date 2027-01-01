@@ -40,7 +40,16 @@
       </header>
 
       <main class="stage" id="stage">
-        <dl class="hud" id="hud"></dl>
+        <div class="hud">
+          <p class="card fps"><span>FPS</span> <b id="fps">–</b></p>
+          <div class="card" id="hud" hidden>
+            <button type="button" id="hud-toggle" aria-expanded="true" aria-controls="hud-body">
+              頂点情報
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            <div class="fold" id="hud-body"><dl id="hud-facts"></dl></div>
+          </div>
+        </div>
         <p class="status" id="loading" role="status" hidden>読み込んでいます…</p>
         <div class="notice" id="notice" role="alert" hidden>
           <p id="notice-text"></p>
@@ -118,6 +127,17 @@
               <label><input type="radio" name="shading" value="uv" />UV</label>
             </div>
           </fieldset>
+          <div class="field" id="toon-fields">
+            <label class="switch"><span>陰影</span><input type="checkbox" name="toonShade" checked /></label>
+            <label class="range">
+              <span>輪郭の太さ</span>
+              <input type="range" name="outlineScale" min="0" max="4" step="0.1" value="1" />
+            </label>
+            <label class="swatch">
+              <span>輪郭の色</span>
+              <input type="color" name="outlineColor" value="#081d29" />
+            </label>
+          </div>
           <fieldset class="field">
             <legend>背景</legend>
             <div class="segmented wide">
@@ -136,6 +156,18 @@
             <span>明るさ</span>
             <input type="range" name="exposure" min="0.2" max="2.5" step="0.05" value="1" />
           </label>
+          <div class="field light">
+            <div>
+              <span>光の向き</span>
+              <fieldset class="segmented" title="自動は視点に合わせて動く光です">
+                <legend class="visually-hidden">光の向き</legend>
+                <label><input type="radio" name="light" value="auto" checked />自動</label>
+                <label><input type="radio" name="light" value="custom" />指定</label>
+              </fieldset>
+              <small>玉の上をドラッグして光を動かします。玉の外側は後ろからの光です</small>
+            </div>
+            <canvas id="light-pad" title="L を押しながらモデルの上をドラッグしても動かせます" tabindex="0" role="slider" aria-label="光の向き（矢印キーで動かす）" aria-valuenow="0"></canvas>
+          </div>
           <label class="field range">
             <span>回転の速さ</span>
             <input type="range" name="rotateSpeed" min="0.5" max="10" step="0.5" value="2" />
@@ -146,6 +178,26 @@
             <input type="checkbox" name="axesDepth" checked />
           </label>
           <label class="switch"><span>床グリッド</span><input type="checkbox" name="grid" checked /></label>
+          <label class="switch"><span>円形の床</span><input type="checkbox" name="floor" /></label>
+          <div class="field" id="floor-fields">
+            <label class="switch">
+              <span>床の陰影<small>床の濃淡と、床に落ちるモデルの影</small></span>
+              <input type="checkbox" name="floorShade" checked />
+            </label>
+            <label class="range">
+              <span>床の大きさ</span>
+              <input type="range" name="floorScale" min="0.5" max="4" step="0.1" value="1" />
+            </label>
+            <div class="swatch">
+              <span>床の色</span>
+              <fieldset class="segmented" title="自動は背景に合わせた色です">
+                <legend class="visually-hidden">床の色</legend>
+                <label><input type="radio" name="floorTint" value="auto" checked />自動</label>
+                <label><input type="radio" name="floorTint" value="custom" />指定色</label>
+              </fieldset>
+              <input type="color" name="floorColor" value="#c9a77c" aria-label="床の色を選ぶ" />
+            </div>
+          </div>
           <label class="switch"><span>両面を表示</span><input type="checkbox" name="doubleSided" /></label>
           <label class="switch" id="skeleton-row"><span>ボーン</span><input type="checkbox" name="skeleton" /></label>
           <label class="switch">

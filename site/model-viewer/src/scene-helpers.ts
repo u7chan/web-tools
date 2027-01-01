@@ -1,14 +1,21 @@
 import {
+  type Box3,
   CanvasTexture,
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DirectionalLight,
   DoubleSide,
+  Float32BufferAttribute,
+  type GeometryGroup,
   Group,
+  MathUtils,
   Mesh,
   MeshBasicMaterial,
   PlaneGeometry,
+  RingGeometry,
   ShaderMaterial,
+  ShadowMaterial,
   Sprite,
   SpriteMaterial,
   SRGBColorSpace,
@@ -107,6 +114,120 @@ export class FloorGrid extends Mesh<PlaneGeometry, ShaderMaterial> {
 
   showAxisLines(visible: boolean) {
     this.set("showAxes", visible ? 1 : 0)
+  }
+}
+
+/** Lets a mesh cast a shadow, except from surfaces faded out completely. */
+export function castVisibleShadow(mesh: Mesh) {
+  mesh.castShadow = true
+  // three.js ignores opacity here. It calls this once for each material group,
+  // which its typings mistake for a scene group.
+  mesh.onBeforeShadow = (_r, _o, _c, _s, _g, depthMaterial, group) => {
+    const { material } = mesh
+    const shown = Array.isArray(material)
+      ? material[(group as unknown as GeometryGroup | null)?.materialIndex ?? 0]
+      : material
+    depthMaterial.depthWrite = !(shown?.transparent && shown.opacity === 0)
+  }
+  // The depth material is shared between meshes.
+  mesh.onAfterShadow = (_r, _o, _c, _s, _g, depthMaterial) => {
+    depthMaterial.depthWrite = true
+  }
+}
+
+/** Brightness of the shaded floor disc at its centre and at its rim. */
+const DISC_LIGHT = [1, 0.5] as const
+/** Steep, so that the shadow of a tall model still lands on the disc. */
+const STEEP_LIGHT = new Vector3(-0.2, 1, 0.16).normalize()
+
+function discGeometry() {
+  const geometry = new RingGeometry(0, 1, 128, 12).rotateX(-Math.PI / 2)
+  const { position } = geometry.attributes
+  const colors: number[] = []
+  for (let i = 0; i < (position?.count ?? 0); i++) {
+    const radius = Math.hypot(position?.getX(i) ?? 0, position?.getZ(i) ?? 0)
+    const light = MathUtils.lerp(...DISC_LIGHT, radius * radius)
+    colors.push(light, light, light)
+  }
+  return geometry.setAttribute("color", new Float32BufferAttribute(colors, 3))
+}
+
+/** A round stage under the model. It is not drawn from below, to keep the model in view. */
+export class FloorDisc extends Group {
+  private readonly surface = new MeshBasicMaterial({
+    toneMapped: false,
+    // Stays behind the floor grid and flat undersides resting on it.
+    polygonOffset: true,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 2,
+  })
+  private readonly disc = new Mesh(discGeometry(), this.surface)
+  private readonly shadow = new Mesh(
+    this.disc.geometry,
+    new ShadowMaterial({
+      opacity: 0.4,
+      toneMapped: false,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    }),
+  )
+  /** Only casts the shadow: it adds no light, and does not turn with the camera. */
+  private readonly light = new DirectionalLight(0xffffff, 0)
+  private modelRadius = 1
+
+  constructor() {
+    super()
+    this.shadow.receiveShadow = true
+    this.shadow.renderOrder = -2
+    this.light.castShadow = true
+    this.light.shadow.mapSize.set(1024, 1024)
+    this.light.shadow.radius = 2
+    this.add(this.disc, this.shadow, this.light, this.light.target)
+  }
+
+  /** At a `scale` of 1 the disc is a little wider than the model. */
+  fit(bounds: Box3, modelRadius: number, scale: number) {
+    const size = bounds.getSize(new Vector3())
+    const centre = bounds.getCenter(new Vector3())
+    const footprint = Math.hypot(size.x, size.z) / 2
+    this.disc.scale.setScalar(
+      Math.max(footprint * 1.25, modelRadius * 0.5) * scale,
+    )
+    this.disc.position.copy(centre).setY(bounds.min.y - modelRadius * 0.002)
+    this.shadow.scale.copy(this.disc.scale)
+    this.shadow.position.copy(this.disc.position)
+
+    this.light.target.position.copy(centre)
+    this.modelRadius = modelRadius
+    // Leaves room for animations that reach beyond the rest pose.
+    const { camera } = this.light.shadow
+    camera.right = camera.top = modelRadius * 1.8
+    camera.left = camera.bottom = -camera.right
+    camera.near = modelRadius * 0.1
+    camera.far = modelRadius * 8
+    camera.updateProjectionMatrix()
+  }
+
+  /** Casts the shadow away from `towardsLight`, or nearly straight down. */
+  aimShadow(towardsLight: Vector3 | null) {
+    this.light.position
+      .copy(towardsLight ?? STEEP_LIGHT)
+      .multiplyScalar(this.modelRadius * 4)
+      .add(this.light.target.position)
+  }
+
+  setShaded(isShaded: boolean) {
+    this.shadow.visible = isShaded
+    this.light.visible = isShaded
+    if (this.surface.vertexColors === isShaded) return
+    this.surface.vertexColors = isShaded
+    this.surface.needsUpdate = true
+  }
+
+  setColor(color: Color) {
+    this.surface.color.copy(color)
   }
 }
 

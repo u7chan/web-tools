@@ -1,11 +1,12 @@
 import {
   type Camera,
-  type Color,
+  Color,
   DataTexture,
   type Material,
   type Mesh,
   MeshToonMaterial,
   NearestFilter,
+  NoToneMapping,
   type Object3D,
   RedFormat,
   type Texture,
@@ -14,7 +15,9 @@ import {
 import { OutlineEffect } from "three/addons/effects/OutlineEffect.js"
 
 const OUTLINE_THICKNESS = 0.004
-const OUTLINE_COLOR = [0.02, 0.03, 0.04]
+/** Brightness from the side facing away from the light to the side facing it. */
+const SHADED_STEPS = [70, 70, 160, 255]
+const FLAT_STEPS = [255, 255, 255, 255]
 
 /** The properties that the materials of every supported format may share. */
 type Source = Material & {
@@ -29,8 +32,8 @@ type Source = Material & {
 
 function shadeSteps() {
   const steps = new DataTexture(
-    new Uint8Array([70, 70, 160, 255]),
-    4,
+    new Uint8Array(SHADED_STEPS),
+    SHADED_STEPS.length,
     1,
     RedFormat,
   )
@@ -66,12 +69,12 @@ export class ToonStyle {
     { source: Source; toon: MeshToonMaterial }
   >()
   private readonly outline: OutlineEffect
+  /** Relative to the default thickness; 0 draws no outline. */
+  outlineScale = 1
+  readonly outlineColor = new Color()
 
-  constructor(renderer: WebGLRenderer) {
-    this.outline = new OutlineEffect(renderer, {
-      defaultThickness: OUTLINE_THICKNESS,
-      defaultColor: OUTLINE_COLOR,
-    })
+  constructor(private readonly renderer: WebGLRenderer) {
+    this.outline = new OutlineEffect(renderer)
   }
 
   materialFor(source: Source, hasNormals: boolean): MeshToonMaterial {
@@ -102,6 +105,12 @@ export class ToonStyle {
     return toon
   }
 
+  /** Without shading every surface is as bright as one facing the light. */
+  setShaded(isShaded: boolean) {
+    this.steps.image.data?.set(isShaded ? SHADED_STEPS : FLAT_STEPS)
+    this.steps.needsUpdate = true
+  }
+
   /** Follows opacity edits, which are made on the original materials. */
   sync() {
     for (const { source, toon } of this.materials.values()) {
@@ -109,6 +118,8 @@ export class ToonStyle {
       // An outline hull would show through glass and ignore cut-out shapes.
       toon.userData.outlineParameters = {
         visible: !source.transparent && source.alphaTest === 0,
+        thickness: OUTLINE_THICKNESS * this.outlineScale,
+        color: this.outlineColor.toArray(),
       }
       if (toon.transparent === source.transparent) continue
       toon.transparent = source.transparent
@@ -118,9 +129,18 @@ export class ToonStyle {
 
   /** Has to run before the model is drawn, which then covers the hull's inside. */
   renderOutline(model: Object3D, camera: Camera) {
-    withOutlinedMeshesOnly(model, () =>
-      this.outline.renderOutline(model as never, camera),
-    )
+    if (this.outlineScale === 0) return
+    const { renderer } = this
+    const { toneMapping } = renderer
+    // Keeps the outline in exactly the chosen colour, whatever the exposure.
+    renderer.toneMapping = NoToneMapping
+    try {
+      withOutlinedMeshesOnly(model, () =>
+        this.outline.renderOutline(model as never, camera),
+      )
+    } finally {
+      renderer.toneMapping = toneMapping
+    }
   }
 
   clear() {
