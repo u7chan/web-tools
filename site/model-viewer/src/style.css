@@ -300,12 +300,128 @@ fieldset {
 .timeline {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 
 .timeline #seek {
+  --progress: 0%;
+  --track-h: 4px;
+  --thumb: 14px;
+  --track-bg: color-mix(in srgb, var(--ink) 16%, transparent);
   flex: 1;
   min-width: 60px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.timeline #seek:hover,
+.timeline #seek:active,
+.timeline #seek:focus-visible {
+  --track-h: 6px;
+}
+
+.timeline #seek::-webkit-slider-runnable-track {
+  height: var(--track-h);
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--progress),
+    var(--track-bg) var(--progress),
+    var(--track-bg) 100%
+  );
+  transition: height 0.14s ease;
+}
+
+.timeline #seek::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((var(--track-h) - var(--thumb)) / 2);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  appearance: none;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  transition:
+    transform 0.14s ease,
+    margin-top 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.timeline #seek:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.timeline #seek:active::-webkit-slider-thumb {
+  transform: scale(1.25);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.4);
+}
+
+.timeline #seek::-moz-range-track {
+  height: var(--track-h);
+  border: 0;
+  border-radius: 999px;
+  background: var(--track-bg);
+  transition: height 0.14s ease;
+}
+
+.timeline #seek::-moz-range-progress {
+  height: var(--track-h);
+  border-radius: 999px;
+  background: var(--accent);
+  transition: height 0.14s ease;
+}
+
+.timeline #seek::-moz-range-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.timeline #seek:hover::-moz-range-thumb {
+  transform: scale(1.15);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.timeline #seek:active::-moz-range-thumb {
+  transform: scale(1.25);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--accent) 28%, transparent),
+    0 1px 4px rgb(0 0 0 / 0.4);
+}
+
+.timeline #seek:focus-visible {
+  outline: none;
+}
+
+.timeline #seek:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 5px var(--accent);
+}
+
+.timeline #seek:focus-visible::-moz-range-thumb {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 5px var(--accent);
 }
 
 .timeline #clip {

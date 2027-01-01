@@ -303,9 +303,16 @@ function setUpTimeline(viewer: Viewer) {
     viewer.setPlaying(next)
   }
 
+  const setSeek = (ratio: number) => {
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(ratio) ? ratio : 0))
+    seek.value = String(clamped)
+    seek.style.setProperty("--progress", `${clamped * 100}%`)
+  }
+
   play.addEventListener("click", () => setPlaying(!isPlaying))
   seek.addEventListener("input", () => {
     setPlaying(false)
+    setSeek(seek.valueAsNumber)
     viewer.seek(seek.valueAsNumber)
   })
   clip.addEventListener("change", () => viewer.playClip(Number(clip.value)))
@@ -313,7 +320,7 @@ function setUpTimeline(viewer: Viewer) {
     viewer.setPlaybackRate(Number(speed.value)),
   )
   viewer.onAnimationTick = (time, duration) => {
-    seek.value = String(time / duration)
+    setSeek(duration > 0 ? time / duration : 0)
     find("#time").textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} 秒`
   }
   return setPlaying
