@@ -1,6 +1,7 @@
 import {
   type Bone,
   Box3,
+  BufferAttribute,
   BufferGeometry,
   Color,
   DoubleSide,
@@ -182,7 +183,7 @@ export class BoneOverlay extends Group {
     this.fillMaterial = new MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.1,
       depthWrite: false,
       side: DoubleSide,
       toneMapped: false,
@@ -190,7 +191,7 @@ export class BoneOverlay extends Group {
     this.jointFillMaterial = new MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.22,
       depthWrite: false,
       side: DoubleSide,
       toneMapped: false,
@@ -198,14 +199,14 @@ export class BoneOverlay extends Group {
     this.lineMaterial = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.9,
       depthWrite: false,
       toneMapped: false,
     })
     this.jointLineMaterial = new LineBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
       depthWrite: false,
       toneMapped: false,
     })
@@ -228,11 +229,11 @@ export class BoneOverlay extends Group {
     const jointLineGeom = new BufferGeometry()
     jointLineGeom.setAttribute(
       "position",
-      new Float32BufferAttribute(this.jointLinePositions, 3),
+      new BufferAttribute(this.jointLinePositions, 3),
     )
     jointLineGeom.setAttribute(
       "color",
-      new Float32BufferAttribute(this.jointLineColors, 3),
+      new BufferAttribute(this.jointLineColors, 3),
     )
     this.jointLines = new LineSegments(jointLineGeom, this.jointLineMaterial)
     this.jointLines.frustumCulled = false
@@ -255,11 +256,11 @@ export class BoneOverlay extends Group {
       const boneLineGeom = new BufferGeometry()
       boneLineGeom.setAttribute(
         "position",
-        new Float32BufferAttribute(this.boneLinePositions, 3),
+        new BufferAttribute(this.boneLinePositions, 3),
       )
       boneLineGeom.setAttribute(
         "color",
-        new Float32BufferAttribute(this.boneLineColors, 3),
+        new BufferAttribute(this.boneLineColors, 3),
       )
       this.boneLines = new LineSegments(boneLineGeom, this.lineMaterial)
       this.boneLines.frustumCulled = false
@@ -284,7 +285,7 @@ export class BoneOverlay extends Group {
       box.expandByPoint(_pos)
     }
     const span = box.getSize(new Vector3()).length()
-    this.jointBaseRadius = Math.max(span * 0.012, 1e-4)
+    this.jointBaseRadius = Math.max(span * 0.01, 1e-4)
 
     // Scale down diamonds on tiny bones (e.g. fingertips) so they stay crisp.
     const minConnected = new Float64Array(this.entries.length).fill(
@@ -433,7 +434,7 @@ export class BoneOverlay extends Group {
         _zAxis.crossVectors(_xAxis, _dir).normalize()
         _xAxis.crossVectors(_dir, _zAxis).normalize()
 
-        const collar = Math.min(this.jointBaseRadius * 1.15, length * 0.18)
+        const collar = Math.min(this.jointBaseRadius * 1.05, length * 0.14)
         _xAxis.multiplyScalar(collar)
         _zAxis.multiplyScalar(collar)
         _dir.multiplyScalar(length)

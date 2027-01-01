@@ -59,6 +59,23 @@ describe("bone-helper", () => {
 
     expect(overlay.positions[0]?.x).toBeCloseTo(0.5, 5)
     expect(overlay.positions[2]?.y).toBeCloseTo(2.0, 5)
+
+    // Wireframe LineSegments must share the updated backing buffers (not stay zeroed).
+    const lineObjects = overlay.children.filter(
+      (child) => "isLineSegments" in child,
+    )
+    expect(lineObjects.length).toBe(2)
+    for (const line of lineObjects) {
+      const geom = (
+        line as unknown as {
+          geometry: { getAttribute: (n: string) => { array: Float32Array } }
+        }
+      ).geometry
+      const pos = geom.getAttribute("position").array
+      const col = geom.getAttribute("color").array
+      expect(pos.some((v) => Math.abs(v) > 0.1)).toBe(true)
+      expect(col.some((v) => v > 0.1)).toBe(true)
+    }
     overlay.dispose()
   })
 
