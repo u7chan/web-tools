@@ -35,6 +35,14 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js"
 import { BoneOverlay } from "./bone-helper.ts"
+import {
+  BoneLabelLayer,
+  type ProjectedBone,
+  pickHoveredBone,
+  placeBoneLabels,
+  projectBones,
+  type SkeletonLabelMode,
+} from "./bone-labels.ts"
 import type { LoadedModel } from "./model.ts"
 import {
   Axes,
@@ -81,6 +89,7 @@ export type Settings = {
   doubleSided: boolean
   skeleton: boolean
   skeletonXray: boolean
+  skeletonLabels: SkeletonLabelMode
   grounded: boolean
 }
 
@@ -200,6 +209,11 @@ export class Viewer {
   private readonly selectionMaterial = createHighlightMaterial()
   private selection: { mesh: Mesh; highlight: Mesh } | null = null
   private skeleton: BoneOverlay | null = null
+  private readonly boneLabels: BoneLabelLayer
+  private readonly labelScratch = new Vector3()
+  private projectedBones: ProjectedBone[] = []
+  private hoveredBone: number | null = null
+  private isLightBackground = false
   private highlight: { box: Box3Helper; until: number } | null = null
 
   private mixer: AnimationMixer | null = null
@@ -228,6 +242,7 @@ export class Viewer {
     renderer.domElement.setAttribute("role", "img")
     renderer.domElement.setAttribute("aria-label", "3Dモデル")
     stage.prepend(renderer.domElement)
+    this.boneLabels = new BoneLabelLayer(renderer.domElement)
 
     const environment = new PMREMGenerator(renderer)
     scene.environment = environment.fromScene(
@@ -253,6 +268,7 @@ export class Viewer {
       RIGHT: MOUSE.ROTATE,
     }
     this.setUpSelection(renderer.domElement)
+    this.setUpBoneHover(renderer.domElement)
     renderer.domElement.addEventListener("mousedown", (event) => {
       // Keeps Windows browsers from starting autoscroll.
       if (event.button === 1) event.preventDefault()
@@ -292,6 +308,32 @@ export class Viewer {
       )
       this.select(pickMesh(shown, point, this.camera))
     })
+  }
+
+  private setUpBoneHover(canvas: HTMLCanvasElement) {
+    const clear = () => this.setHoveredBone(null)
+    canvas.addEventListener("pointermove", (event) => {
+      if (event.buttons !== 0 || !this.skeleton?.visible) {
+        clear()
+        return
+      }
+      const { left, top } = canvas.getBoundingClientRect()
+      const hit = pickHoveredBone(
+        this.projectedBones,
+        event.clientX - left,
+        event.clientY - top,
+      )
+      this.setHoveredBone(hit)
+    })
+    canvas.addEventListener("pointerdown", clear)
+    canvas.addEventListener("pointerleave", clear)
+  }
+
+  private setHoveredBone(index: number | null) {
+    if (this.hoveredBone === index) return
+    this.hoveredBone = index
+    this.skeleton?.setHighlight(index)
+    this.invalidate()
   }
 
   select(mesh: Mesh | null) {
@@ -362,6 +404,9 @@ export class Viewer {
     this.skeleton?.removeFromParent()
     this.skeleton?.dispose()
     this.skeleton = null
+    this.projectedBones = []
+    this.hoveredBone = null
+    this.boneLabels.clear()
     if (this.model) {
       for (const [mesh, material] of this.originals) mesh.material = material
       this.holder.remove(this.model.root)
@@ -568,6 +613,11 @@ export class Viewer {
     if (this.skeleton) {
       this.skeleton.visible = skeleton
       this.skeleton.setXray(skeletonXray)
+      if (!skeleton) {
+        this.projectedBones = []
+        this.setHoveredBone(null)
+        this.boneLabels.clear()
+      }
     }
     this.invalidate()
   }
@@ -594,9 +644,10 @@ export class Viewer {
     )
     this.renderer.setClearColor(color)
     const luminance = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722
-    const ink = new Color(luminance > 0.2 ? 0x1a242b : 0xdce4e8)
+    this.isLightBackground = luminance > 0.2
+    const ink = new Color(this.isLightBackground ? 0x1a242b : 0xdce4e8)
     this.grid.setInk(ink)
-    this.skeleton?.setPalette(luminance > 0.2)
+    this.skeleton?.setPalette(this.isLightBackground)
     this.floor.setColor(
       floorTint === "custom"
         ? new Color(floorColor)
@@ -799,8 +850,10 @@ export class Viewer {
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.stage
     if (width === 0 || height === 0) return
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    const dpr = Math.min(devicePixelRatio, 2)
+    this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(width, height)
+    this.boneLabels.resize(width, height, dpr)
     const aspect = width / height
     this.perspective.aspect = aspect
     this.orthographic.left = -aspect
@@ -868,6 +921,33 @@ export class Viewer {
     }
     renderer.render(this.scene, camera)
     if (this.settings.axes) this.renderGizmo()
+    this.renderBoneLabels()
+  }
+
+  private renderBoneLabels() {
+    if (!this.skeleton?.visible) {
+      this.projectedBones = []
+      this.boneLabels.clear()
+      return
+    }
+    const { clientWidth: width, clientHeight: height } = this.stage
+    if (width === 0 || height === 0) return
+    this.projectedBones = projectBones(
+      this.skeleton.entries,
+      this.skeleton.positions,
+      this.camera,
+      width,
+      height,
+      this.labelScratch,
+    )
+    const placed = placeBoneLabels(
+      this.projectedBones,
+      this.settings.skeletonLabels,
+      this.hoveredBone,
+      { width, height },
+      (text) => this.boneLabels.measureText(text),
+    )
+    this.boneLabels.draw(placed, this.isLightBackground)
   }
 
   private renderGizmo() {
@@ -892,6 +972,17 @@ export class Viewer {
     this.render()
     if (highlight) highlight.visible = true
     this.invalidate()
+    if (this.boneLabels.hasVisibleContent) {
+      const composite = document.createElement("canvas")
+      composite.width = this.renderer.domElement.width
+      composite.height = this.renderer.domElement.height
+      const ctx = composite.getContext("2d")
+      if (ctx) {
+        ctx.drawImage(this.renderer.domElement, 0, 0)
+        ctx.drawImage(this.boneLabels.canvas, 0, 0)
+        return new Promise((resolve) => composite.toBlob(resolve, "image/png"))
+      }
+    }
     return new Promise((resolve) =>
       this.renderer.domElement.toBlob(resolve, "image/png"),
     )

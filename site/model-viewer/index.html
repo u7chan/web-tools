@@ -211,6 +211,14 @@
               <span>常に手前に表示<small>オフにするとモデルの奥に隠れます</small></span>
               <input type="checkbox" name="skeletonXray" checked />
             </label>
+            <fieldset class="field">
+              <legend>ラベル</legend>
+              <div class="segmented wide">
+                <label><input type="radio" name="skeletonLabels" value="off" checked />なし</label>
+                <label><input type="radio" name="skeletonLabels" value="index" />番号</label>
+                <label><input type="radio" name="skeletonLabels" value="name" />名前</label>
+              </div>
+            </fieldset>
           </div>
           <label class="switch">
             <span>モデルを中央・床に揃える<small>全体の中心を原点、底面を床（Y=0）にずらして表示します</small></span>

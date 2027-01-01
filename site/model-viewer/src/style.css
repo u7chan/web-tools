@@ -134,6 +134,12 @@ fieldset {
   inset: 0;
 }
 
+.stage canvas.bone-labels {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 .stage.aiming canvas {
   cursor: move;
 }
@@ -680,6 +686,11 @@ select {
 
 #floor-fields fieldset {
   margin-left: auto;
+}
+
+#skeleton-fields .field {
+  margin-top: 8px;
+  margin-bottom: 8px;
 }
 
 #toon-fields .switch,

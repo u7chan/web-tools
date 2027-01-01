@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS: Settings = {
   doubleSided: false,
   skeleton: false,
   skeletonXray: true,
+  skeletonLabels: "off",
   grounded: false,
 }
 
@@ -36,6 +37,7 @@ const SHADINGS = ["original", "toon", "clay", "normal", "uv"] as const
 const BACKGROUNDS = ["auto", "white", "gray", "black", "custom"] as const
 const LIGHTS = ["auto", "custom"] as const
 const FLOOR_TINTS = ["auto", "custom"] as const
+const SKELETON_LABELS = ["off", "index", "name"] as const
 const HEX_COLOR = /^#[0-9a-f]{6}$/i
 
 const oneOf = <T extends string>(
@@ -113,6 +115,11 @@ export function parseSettings(
     doubleSided: bool(data.doubleSided, defaults.doubleSided),
     skeleton: bool(data.skeleton, defaults.skeleton),
     skeletonXray: bool(data.skeletonXray, defaults.skeletonXray),
+    skeletonLabels: oneOf(
+      data.skeletonLabels,
+      SKELETON_LABELS,
+      defaults.skeletonLabels,
+    ),
     grounded: bool(data.grounded, defaults.grounded),
   }
 }
