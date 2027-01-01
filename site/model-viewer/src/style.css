@@ -132,11 +132,6 @@ fieldset {
 .stage canvas {
   position: absolute;
   inset: 0;
-  cursor: grab;
-}
-
-.stage canvas:active {
-  cursor: grabbing;
 }
 
 .hud {
@@ -169,7 +164,11 @@ fieldset {
 }
 
 .hud dd {
+  overflow: hidden;
+  max-width: 160px;
   margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 600;
 }
 
@@ -330,6 +329,11 @@ select {
   font-weight: 600;
 }
 
+.segmented label:has(:disabled) {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .segmented label:has(:focus-visible) {
   outline: 2px solid var(--accent);
 }
@@ -472,7 +476,8 @@ select {
   overflow-wrap: anywhere;
 }
 
-.material input {
+.material input,
+.swatch input {
   flex: none;
   width: 40px;
   height: 40px;
@@ -482,11 +487,13 @@ select {
   background: none;
 }
 
-.material input::-webkit-color-swatch-wrapper {
+.material input::-webkit-color-swatch-wrapper,
+.swatch input::-webkit-color-swatch-wrapper {
   padding: 3px;
 }
 
-.material input::-webkit-color-swatch {
+.material input::-webkit-color-swatch,
+.swatch input::-webkit-color-swatch {
   border: 0;
   border-radius: 5px;
 }
@@ -539,10 +546,16 @@ select {
 }
 
 .parts li {
+  padding-left: 8px;
   display: flex;
   align-items: center;
   gap: 4px;
   border-bottom: 1px solid var(--line);
+}
+
+.parts li[aria-current="true"] {
+  background: var(--raised);
+  box-shadow: inset 3px 0 var(--accent);
 }
 
 .parts input {
@@ -564,6 +577,13 @@ select {
 
 .parts button:hover {
   background: var(--raised);
+}
+
+.swatch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
 }
 
 /* ---- Side panel: wide screens and phones held sideways ---- */

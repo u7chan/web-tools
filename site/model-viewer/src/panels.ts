@@ -27,7 +27,18 @@ const facts = (list: HTMLElement, rows: [string, string | null][]) =>
       ),
   )
 
-export function renderHud(model: LoadedModel, gridCell: number) {
+const nameOf = (model: LoadedModel, mesh: Mesh) =>
+  (mesh.userData.originalName as string | undefined) ||
+  (mesh.userData.name as string | undefined) ||
+  mesh.name ||
+  `メッシュ ${model.meshes.indexOf(mesh) + 1}`
+
+export function renderHud(
+  model: LoadedModel,
+  gridCell: number,
+  selected: Mesh | null,
+  fps: number | null,
+) {
   const total = sumStats(model.stats.values())
   const unit = model.about.centimetresPerUnit
   facts(find("#hud"), [
@@ -38,6 +49,8 @@ export function renderHud(model: LoadedModel, gridCell: number) {
       total.triangles === total.polygons ? null : formatCount(total.triangles),
     ],
     ["1マス", formatLength(gridCell * unit)],
+    ["FPS", fps === null ? "–" : String(fps)],
+    ["選択", selected && nameOf(model, selected)],
   ])
 }
 
@@ -182,14 +195,8 @@ export function renderMaterials(model: LoadedModel, viewer: Viewer) {
 }
 
 export function renderParts(model: LoadedModel, viewer: Viewer) {
-  const nameOf = (mesh: Mesh, index: number) =>
-    (mesh.userData.originalName as string | undefined) ||
-    (mesh.userData.name as string | undefined) ||
-    mesh.name ||
-    `メッシュ ${index + 1}`
-
-  const rows = model.meshes.map((mesh, index) => {
-    const name = nameOf(mesh, index)
+  const rows = model.meshes.map((mesh) => {
+    const name = nameOf(model, mesh)
     const stats = model.stats.get(mesh)
     const visible = create("input", {
       type: "checkbox",
@@ -205,7 +212,7 @@ export function renderParts(model: LoadedModel, viewer: Viewer) {
         "button",
         {
           type: "button",
-          title: "拡大して表示",
+          title: "選択して拡大表示",
           onclick: () => viewer.focus(mesh),
         },
         create("span", { textContent: name }),
@@ -216,4 +223,14 @@ export function renderParts(model: LoadedModel, viewer: Viewer) {
     )
   })
   find("#parts").replaceChildren(...rows)
+}
+
+export function markSelectedPart(model: LoadedModel, selected: Mesh | null) {
+  const rows = find("#parts").children
+  model.meshes.forEach((mesh, index) => {
+    const row = rows[index]
+    if (!row) return
+    row.ariaCurrent = mesh === selected ? "true" : null
+    if (mesh === selected) row.scrollIntoView({ block: "nearest" })
+  })
 }

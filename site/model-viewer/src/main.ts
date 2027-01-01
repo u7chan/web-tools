@@ -1,9 +1,11 @@
+import type { Mesh } from "three"
 import sampleUrl from "../assets/sample-robot.glb?url"
 import { collectDroppedFiles } from "./collect-files.ts"
 import { create, find } from "./dom.ts"
 import { isCompanionFile, isModelFile, loadModel } from "./load-model.ts"
 import { type LoadedModel, ModelLoadError } from "./model.ts"
 import {
+  markSelectedPart,
   renderFacts,
   renderHud,
   renderMaterials,
@@ -16,10 +18,12 @@ const settings: Settings = {
   wireframe: "off",
   shading: "original",
   background: "auto",
+  backgroundColor: "#8fb8de",
   exposure: 1,
   rotateSpeed: 2,
   autoRotate: false,
   axes: true,
+  axesDepth: true,
   grid: true,
   doubleSided: false,
   skeleton: false,
@@ -54,14 +58,29 @@ function run(viewer: Viewer) {
   let current: { file: File; companions: File[] } | null = null
   let model: LoadedModel | null = null
   let gridCell = 1
+  let selected: Mesh | null = null
+  let fps: number | null = null
   let latestRequest = 0
 
+  const updateHud = () => {
+    if (model) renderHud(model, gridCell, selected, fps)
+  }
   viewer.onGridChange = (cell) => {
     gridCell = cell
-    if (model) renderHud(model, cell)
+    updateHud()
+  }
+  viewer.onFps = (value) => {
+    if (value === fps) return
+    fps = value
+    updateHud()
+  }
+  viewer.onSelect = (mesh) => {
+    selected = mesh
+    updateHud()
+    if (model) markSelectedPart(model, mesh)
   }
 
-  const setPlaying = setUpTimeline(viewer)
+  const motion = setUpMotion(viewer, setUpTimeline(viewer))
 
   async function open(file: File, companions: File[]) {
     const request = ++latestRequest
@@ -75,6 +94,8 @@ function run(viewer: Viewer) {
         loaded.dispose()
         return
       }
+      // Adding textures reopens the same file, which should not change the mode.
+      const keepsMode = current?.file === file
       current = { file, companions }
       // Read before the viewer moves the model or swaps its materials.
       renderFacts(loaded)
@@ -82,8 +103,8 @@ function run(viewer: Viewer) {
       renderParts(loaded, viewer)
       model = loaded
       viewer.setModel(loaded)
-      renderHud(loaded, gridCell)
-      showClips(loaded)
+      updateHud()
+      showClips(loaded, keepsMode)
       find("#file-name").textContent = file.name
       find("#skeleton-row").hidden = loaded.boneCount === 0
       reportMissingTextures(loaded)
@@ -113,8 +134,7 @@ function run(viewer: Viewer) {
     )
   }
 
-  function showClips({ clips }: LoadedModel) {
-    find("#timeline").hidden = clips.length === 0
+  function showClips({ clips }: LoadedModel, keepsMode: boolean) {
     find("#clip").replaceChildren(
       ...clips.map((clip, index) =>
         create("option", {
@@ -124,9 +144,7 @@ function run(viewer: Viewer) {
       ),
     )
     viewer.setPlaybackRate(Number(find<HTMLSelectElement>("#speed").value))
-    viewer.playClip(0)
-    const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches
-    setPlaying(clips.length > 0 && !isCalm)
+    motion.reset(clips.length > 0, keepsMode)
   }
 
   function openFiles(files: File[]) {
@@ -146,9 +164,10 @@ function run(viewer: Viewer) {
 
   setUpFileInputs(openFiles)
   setUpSettings(viewer)
+  setUpBackgroundColor()
   setUpViews(viewer)
   setUpScreenshot(viewer, () => current?.file.name ?? "model")
-  setUpShortcuts()
+  setUpShortcuts(viewer)
 
   void (async () => {
     const response = await fetch(sampleUrl)
@@ -186,7 +205,7 @@ function setUpFileInputs(openFiles: (files: File[]) => void) {
 
 function setUpSettings(viewer: Viewer) {
   for (const input of document.querySelectorAll<HTMLInputElement>(
-    "input[name]",
+    'input[name]:not([name="mode"])',
   )) {
     const apply = () => {
       const value =
@@ -205,6 +224,19 @@ function setUpSettings(viewer: Viewer) {
   }
 }
 
+/** Picking a colour also switches to it, whichever background was active. */
+function setUpBackgroundColor() {
+  const custom = find<HTMLInputElement>(
+    'input[name="background"][value="custom"]',
+  )
+  const color = find('input[name="backgroundColor"]')
+  const choose = () => {
+    if (!custom.checked) custom.click()
+  }
+  color.addEventListener("click", choose)
+  color.addEventListener("input", choose)
+}
+
 function setUpViews(viewer: Viewer) {
   const buttons =
     document.querySelectorAll<HTMLButtonElement>("button[data-view]")
@@ -219,6 +251,35 @@ function setUpViews(viewer: Viewer) {
     }
   }
   find("#fit").addEventListener("click", () => viewer.fit())
+}
+
+/** Normal mode shows the pose stored in the file; motion mode plays its clips. */
+function setUpMotion(viewer: Viewer, setPlaying: (next: boolean) => void) {
+  const normal = find<HTMLInputElement>('input[name="mode"][value="normal"]')
+  const motion = find<HTMLInputElement>('input[name="mode"][value="motion"]')
+
+  const apply = () => {
+    find("#timeline").hidden = !motion.checked
+    if (motion.checked) {
+      viewer.playClip(Number(find<HTMLSelectElement>("#clip").value))
+      const isCalm = matchMedia("(prefers-reduced-motion: reduce)").matches
+      setPlaying(!isCalm)
+    } else {
+      setPlaying(false)
+      viewer.stopClip()
+    }
+  }
+  const reset = (hasClips: boolean, keepsMode: boolean) => {
+    motion.disabled = !hasClips
+    find("#mode").title = hasClips
+      ? "通常 / モーションの切り替え (M)"
+      : "このモデルにはアニメーションがありません"
+    if (!hasClips || !keepsMode) normal.checked = true
+    apply()
+  }
+  normal.addEventListener("change", apply)
+  motion.addEventListener("change", apply)
+  return { reset }
 }
 
 function setUpTimeline(viewer: Viewer) {
@@ -276,12 +337,14 @@ function setUpScreenshot(viewer: Viewer, modelName: () => string) {
   )
 }
 
-function setUpShortcuts() {
+function setUpShortcuts(viewer: Viewer) {
   const toggle = (name: string) =>
     find<HTMLInputElement>(`input[name="${name}"]`).click()
   const cycle = (name: string) => {
     const options = [
-      ...document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]`),
+      ...document.querySelectorAll<HTMLInputElement>(
+        `input[name="${name}"]:enabled`,
+      ),
     ]
     const selected = options.findIndex(({ checked }) => checked)
     options[(selected + 1) % options.length]?.click()
@@ -294,12 +357,18 @@ function setUpShortcuts() {
     4: press('[data-view="top"]'),
     f: press("#fit"),
     s: press("#screenshot"),
-    " ": press("#play"),
+    " ": () => {
+      if (!find("#timeline").hidden) find("#play").click()
+    },
+    escape: () => viewer.select(null),
+    m: () => cycle("mode"),
+    t: () => cycle("shading"),
     p: () => cycle("projection"),
     w: () => cycle("wireframe"),
     r: () => toggle("autoRotate"),
     g: () => toggle("grid"),
     x: () => toggle("axes"),
+    z: () => toggle("axesDepth"),
   }
   window.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
