@@ -317,6 +317,7 @@ function setUpTimeline(viewer: Viewer) {
   let clips: AnimationClip[] = []
   let fps = 30
   let totalFrames = 0
+  let currentFrame = 0
 
   const setPlaying = (next: boolean) => {
     isPlaying = next
@@ -355,6 +356,7 @@ function setUpTimeline(viewer: Viewer) {
     const active = clips[index]
     fps = detectClipFps(active)
     totalFrames = active ? clipFrameCount(active.duration, fps) : 0
+    currentFrame = 0
     readout.title = `${fps} fps`
     renderTicks()
     viewer.playClip(index)
@@ -380,8 +382,8 @@ function setUpTimeline(viewer: Viewer) {
     event.preventDefault()
     setPlaying(false)
     const step = event.shiftKey ? 10 : 1
-    const current = Math.round(seek.valueAsNumber * totalFrames)
-    const next = Math.min(totalFrames, Math.max(0, current + delta * step))
+    const next = Math.min(totalFrames, Math.max(0, currentFrame + delta * step))
+    currentFrame = next
     const ratio = next / totalFrames
     setSeek(ratio)
     viewer.seek(ratio)
@@ -394,7 +396,7 @@ function setUpTimeline(viewer: Viewer) {
   )
   viewer.onAnimationTick = (time, duration) => {
     setSeek(duration > 0 ? time / duration : 0)
-    const currentFrame = frameAt(time, duration, totalFrames)
+    currentFrame = frameAt(time, duration, totalFrames)
     frameEl.textContent = `${currentFrame} / ${totalFrames} f`
     timeEl.textContent = `${time.toFixed(1)} / ${duration.toFixed(1)} 秒`
   }
