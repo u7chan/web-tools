@@ -4,7 +4,13 @@ import { FBXLoader } from "three/addons/loaders/FBXLoader.js"
 import { inspectFbx } from "../src/fbx-inspect.ts"
 import { createWireframe } from "../src/wireframe.ts"
 import { housePrism } from "./fbx-fixture.ts"
-import { toAsciiFbx, toBinaryFbx } from "./fbx-writer.ts"
+import { type FbxNode, int, toAsciiFbx, toBinaryFbx } from "./fbx-writer.ts"
+
+const with32BitIds = (item: FbxNode): FbxNode => ({
+  ...item,
+  props: item.props.map((prop) => (prop.type === "L" ? int(prop.value) : prop)),
+  children: item.children.map(with32BitIds),
+})
 
 describe.each([
   ["binary", toBinaryFbx(housePrism).buffer],
@@ -56,4 +62,9 @@ describe.each([
     )
     expect(edgeCount(null)).toBe(16 * 3)
   })
+})
+
+test("32-bit object ids give the same counts as 64-bit ones", () => {
+  const counts = (nodes: FbxNode[]) => inspectFbx(toBinaryFbx(nodes).buffer)
+  expect(counts(housePrism.map(with32BitIds))).toEqual(counts(housePrism))
 })

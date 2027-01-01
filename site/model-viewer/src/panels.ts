@@ -58,7 +58,7 @@ export function renderFacts(model: LoadedModel) {
   facts(find("#facts"), [
     ["ファイル", model.file.name],
     ["ファイルサイズ", formatBytes(model.file.size)],
-    ["形式", `${about.format} ${about.version}`],
+    ["形式", `${about.format} ${about.version}`.trim()],
     ["作成ソフト", about.creator],
     ["著作権表記", about.copyright],
     ["大きさ（幅 × 高さ × 奥行）", size.toArray().map(length).join(" × ")],

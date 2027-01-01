@@ -62,6 +62,11 @@ const VIEWS: Record<ViewName, { theta: number; phi: number }> = {
 }
 const BACKGROUNDS = { white: "#ffffff", gray: "#7d8489", black: "#0b0d0e" }
 const HALF_FOV_TANGENT = Math.tan(MathUtils.degToRad(35 / 2))
+/** Stands in for a model that is not loaded yet or has no extent. */
+const EMPTY_BOUNDS = new Box3(
+  new Vector3(-0.5, 0, -0.5),
+  new Vector3(0.5, 1, 0.5),
+)
 const FRAME_MARGIN = 1.28
 const TRANSITION_SECONDS = 0.45
 const GIZMO_PIXELS = 84
@@ -194,6 +199,7 @@ export class Viewer {
       this.applyBackground(),
     )
     this.applySettings()
+    this.setView("oblique", false)
     renderer.setAnimationLoop((now) => this.tick(now))
   }
 
@@ -289,10 +295,13 @@ export class Viewer {
     }
     this.holder.updateWorldMatrix(false, true)
     this.bounds.copy(this.restBounds).translate(this.holder.position)
-    if (this.bounds.isEmpty()) return
-
+    if (this.bounds.isEmpty()) this.bounds.copy(EMPTY_BOUNDS)
     const size = this.bounds.getSize(new Vector3())
-    this.radius = Math.max(size.length() / 2, 1e-6)
+    if (size.length() === 0) {
+      this.bounds.expandByScalar(0.5)
+      this.bounds.getSize(size)
+    }
+    this.radius = size.length() / 2
     const farthest = Math.max(
       ...this.bounds.min.toArray().map(Math.abs),
       ...this.bounds.max.toArray().map(Math.abs),
@@ -447,7 +456,8 @@ export class Viewer {
     const backward = new Vector3().setFromSphericalCoords(1, phi, theta)
     const right = new Vector3(Math.cos(theta), 0, -Math.sin(theta))
     const up = new Vector3().crossVectors(backward, right)
-    const aspect = this.stage.clientWidth / Math.max(1, this.stage.clientHeight)
+    const aspect =
+      Math.max(1, this.stage.clientWidth) / Math.max(1, this.stage.clientHeight)
     const isPerspective = this.settings.projection === "perspective"
 
     let distance = 0

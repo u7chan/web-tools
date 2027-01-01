@@ -22,6 +22,11 @@ describe("readGltfJson", () => {
     expect(() => readGltfJson(encode(text))).toThrow(ModelLoadError)
   })
 
+  test("reports a GLB that was cut off in the middle of its JSON", () => {
+    const truncated = buildSampleRobot().buffer.slice(0, 200)
+    expect(() => readGltfJson(truncated)).toThrow("途中で切れている")
+  })
+
   test("names the version problem for glTF 1.0 binaries", () => {
     const glb = new DataView(new ArrayBuffer(20))
     glb.setUint32(0, 0x46546c67, true)

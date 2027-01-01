@@ -7,7 +7,7 @@ import {
 } from "three"
 import { FBXLoader } from "three/addons/loaders/FBXLoader.js"
 import { TGALoader } from "three/addons/loaders/TGALoader.js"
-import { inspectFbx } from "./fbx-inspect.ts"
+import { type FbxInspection, inspectFbx } from "./fbx-inspect.ts"
 import {
   ModelLoadError,
   type ParsedModel,
@@ -34,6 +34,7 @@ type Resolution = { file: string; status: TextureStatus }
 class SuppliedTextureLoader extends Loader<Texture> {
   readonly resolutions = new Map<Texture, Resolution>()
   private readonly pending: Promise<void>[] = []
+  private readonly embeddedUrls: string[] = []
   private readonly images = new TextureLoader()
   private readonly tga = new TGALoader()
   private readonly files: SuppliedFiles
@@ -44,8 +45,14 @@ class SuppliedTextureLoader extends Loader<Texture> {
   }
 
   override load(path: string): Texture {
+    return this.request(path, false)
+  }
+
+  /** Embedded images arrive as nameless blob URLs, so the format must come from the caller. */
+  request(path: string, isEmbeddedTga: boolean): Texture {
     if (/^(blob|data):/.test(path)) {
-      return this.start(path, { file: "", status: "embedded" })
+      if (path.startsWith("blob:")) this.embeddedUrls.push(path)
+      return this.start(path, { file: "", status: "embedded" }, isEmbeddedTga)
     }
     const file = this.files.findImage(path)
     if (!file) {
@@ -56,15 +63,14 @@ class SuppliedTextureLoader extends Loader<Texture> {
       })
       return texture
     }
-    return this.start(this.files.url(file), {
-      file: file.name,
-      status: "external",
-    })
+    return this.start(
+      this.files.url(file),
+      { file: file.name, status: "external" },
+      /\.tga$/i.test(file.name),
+    )
   }
 
-  private start(url: string, resolution: Resolution): Texture {
-    const isTga =
-      /\.tga$/i.test(resolution.file) || url.startsWith("data:image/tga")
+  private start(url: string, resolution: Resolution, isTga: boolean): Texture {
     const { promise, resolve } = Promise.withResolvers<void>()
     const loader = isTga ? this.tga : this.images
     const texture = loader.load(
@@ -83,6 +89,31 @@ class SuppliedTextureLoader extends Loader<Texture> {
 
   async settled() {
     await Promise.all(this.pending)
+    for (const url of this.embeddedUrls) URL.revokeObjectURL(url)
+  }
+}
+
+/** FBXLoader picks a handler by the original file name, which it then discards. */
+class SuppliedTgaLoader extends Loader<Texture> {
+  private readonly textures: SuppliedTextureLoader
+
+  constructor(textures: SuppliedTextureLoader) {
+    super()
+    this.textures = textures
+  }
+
+  override load(path: string): Texture {
+    return this.textures.request(path, true)
+  }
+}
+
+/** The counts are a refinement, so a file they cannot be read from still opens. */
+function tryInspect(buffer: ArrayBuffer): FbxInspection | null {
+  try {
+    return inspectFbx(buffer)
+  } catch (cause) {
+    console.warn("FBX の統計を読み取れませんでした", cause)
+    return null
   }
 }
 
@@ -127,11 +158,12 @@ export async function loadFbx(
 ): Promise<ParsedModel> {
   const textures = new SuppliedTextureLoader(files)
   const manager = new LoadingManager()
+  manager.addHandler(/\.tga$/i, new SuppliedTgaLoader(textures))
   manager.addHandler(/.*/, textures)
 
   try {
     const root = new FBXLoader(manager).parse(buffer, "")
-    const inspection = inspectFbx(buffer)
+    const inspection = tryInspect(buffer)
     await textures.settled()
     return {
       root,
@@ -140,15 +172,16 @@ export async function loadFbx(
         collectTextureUses(material, textures.resolutions),
       statsOf: (mesh) => {
         const { ID } = mesh as typeof mesh & { ID?: number }
-        return inspection.models.get(ID ?? -1) ?? null
+        return inspection?.models.get(ID ?? -1) ?? null
       },
       about: {
-        format: inspection.format === "binary" ? "FBX" : "FBX (ASCII)",
-        version: (inspection.version / 1000).toFixed(1),
-        creator: inspection.creator,
+        format: inspection?.format === "ascii" ? "FBX (ASCII)" : "FBX",
+        version: inspection ? (inspection.version / 1000).toFixed(1) : "",
+        creator: inspection?.creator ?? null,
         copyright: null,
-        upAxis: inspection.upAxis,
-        centimetresPerUnit: inspection.unitScale,
+        upAxis: inspection?.upAxis ?? null,
+        centimetresPerUnit:
+          inspection?.unitScale ?? root.userData.unitScaleFactor ?? 1,
         extensions: [],
       },
     }

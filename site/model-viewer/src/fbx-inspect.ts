@@ -105,6 +105,15 @@ function readBinary(buffer: ArrayBuffer): RawFacts {
     }
   }
   const readInt64 = (at: number) => Number(view.getBigInt64(at + 1, true))
+  /** Ids are 64-bit in current exporters and 32-bit in some older ones. */
+  const readId = (at: number) => {
+    const type = String.fromCharCode(view.getUint8(at))
+    if (type === "L") return { value: readInt64(at), next: at + 9 }
+    if (type === "I") {
+      return { value: view.getInt32(at + 1, true), next: at + 5 }
+    }
+    return null
+  }
   const readNumber = (at: number) => {
     const type = String.fromCharCode(view.getUint8(at))
     if (type === "D") return view.getFloat64(at + 1, true)
@@ -146,8 +155,9 @@ function readBinary(buffer: ArrayBuffer): RawFacts {
       readSettings(top.children, top.end)
     } else if (top.name === "Connections") {
       for (const link of nodes(top.children, top.end)) {
-        const child = readString(link.props).next
-        facts.connections.push([readInt64(child), readInt64(child + 9)])
+        const child = readId(readString(link.props).next)
+        const parent = child && readId(child.next)
+        if (parent) facts.connections.push([child.value, parent.value])
       }
     } else if (top.name === "Objects") {
       for (const object of nodes(top.children, top.end)) {
@@ -161,11 +171,9 @@ function readBinary(buffer: ArrayBuffer): RawFacts {
             indices = readInt32Array(part.props)
           }
         }
-        if (indices) {
-          facts.geometries.set(
-            readInt64(object.props),
-            measurePolygons(vertexCount, indices),
-          )
+        const id = readId(object.props)
+        if (id && indices) {
+          facts.geometries.set(id.value, measurePolygons(vertexCount, indices))
         }
       }
     }

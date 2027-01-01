@@ -21,6 +21,7 @@ type GltfMaterial = {
   normalTexture?: TextureRef
   occlusionTexture?: TextureRef
   emissiveTexture?: TextureRef
+  extensions?: Record<string, unknown>
 }
 export type GltfJson = {
   asset: { version: string; generator?: string; copyright?: string }
@@ -51,7 +52,13 @@ export function readGltfJson(buffer: ArrayBuffer): GltfJson {
     if (view.getUint32(16, true) !== JSON_CHUNK) {
       throw new ModelLoadError("GLB の構造が壊れているため読み取れません。")
     }
-    text = new Uint8Array(buffer, 20, view.getUint32(12, true))
+    const length = view.getUint32(12, true)
+    if (20 + length > buffer.byteLength) {
+      throw new ModelLoadError(
+        "GLB が途中で切れているため読み取れません。ファイルを取得し直してください。",
+      )
+    }
+    text = new Uint8Array(buffer, 20, length)
   }
   try {
     const json = JSON.parse(new TextDecoder().decode(text)) as GltfJson
@@ -92,6 +99,7 @@ function textureUses(
 ): TextureUse[] {
   const loaded = material as unknown as Record<string, Texture | null>
   const pbr = definition.pbrMetallicRoughness
+  const isUnlit = "KHR_materials_unlit" in (definition.extensions ?? {})
   const slots: [string, string, TextureRef | undefined][] = [
     ["カラー", "map", pbr?.baseColorTexture],
     ["金属/粗さ", "roughnessMap", pbr?.metallicRoughnessTexture],
@@ -116,7 +124,7 @@ function textureUses(
       status: !isSupplied
         ? "missing"
         : // Unlit materials legitimately drop every slot except the base colour.
-          !texture && property === "map"
+          !texture && (property === "map" || !isUnlit)
           ? "unsupported"
           : isEmbedded
             ? "embedded"
@@ -138,9 +146,10 @@ export async function loadGltf(
 
   const manager = new LoadingManager()
   manager.setURLModifier((url) => {
+    // The slash stops hosts that merely begin with this origin from matching.
     // Same-origin URLs are the bundled decoders; anything else a model names must
     // come from the user's files, so opening a model never contacts another server.
-    if (isInline(url) || url.startsWith(location.origin)) return url
+    if (isInline(url) || url.startsWith(`${location.origin}/`)) return url
     const path = decodeUri(url)
     const file = files.find(path) ?? files.findImage(path)
     return file ? files.url(file) : "data:,"
