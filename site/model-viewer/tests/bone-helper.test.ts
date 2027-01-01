@@ -92,6 +92,17 @@ describe("bone-helper", () => {
     overlay.setXray(false)
     overlay.setPalette(true)
     overlay.setHighlight(0)
+    const instanced = overlay.children.filter(
+      (child) => "isInstancedMesh" in child,
+    )
+    expect(instanced.length).toBe(2)
+    let disposedCount = 0
+    for (const mesh of instanced) {
+      mesh.addEventListener("dispose" as never, () => {
+        disposedCount++
+      })
+    }
     overlay.dispose()
+    expect(disposedCount).toBe(2)
   })
 })

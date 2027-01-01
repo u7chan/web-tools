@@ -450,8 +450,10 @@ export class BoneOverlay extends Group {
   }
 
   dispose() {
+    this.jointFill.dispose()
     this.jointFill.geometry.dispose()
     this.jointLines.geometry.dispose()
+    this.boneFill?.dispose()
     this.boneFill?.geometry.dispose()
     this.boneLines?.geometry.dispose()
     this.fillMaterial.dispose()
